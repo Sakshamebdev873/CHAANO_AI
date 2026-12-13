@@ -21,6 +21,23 @@ const schema = z.object({
   CLOUDINARY_API_KEY: optional,
   CLOUDINARY_API_SECRET: optional,
   CLOUDINARY_FOLDER: z.string().trim().min(1).default("chhaano"),
+  /** The Triage campaign's uuid. Set it and the worker reads Lead Qualification results from Kipps (backup to save_qualification). */
+  KIPPS_TRIAGE_CAMPAIGN_ID: optional,
+  KIPPS_POLL_SECONDS: z.coerce.number().int().min(10).default(60),
+  /** Approved WhatsApp template for the hot-buyer card. Until it exists, cards are logged, not sent. */
+  KIPPS_REP_CARD_TEMPLATE: optional,
+  /** Minutes a rep has to tap "Call kar liya" before the backup rep gets the card. Demo: 2. */
+  ESCALATION_MINUTES: z.coerce.number().positive().default(15),
+  WORKER_INTERVAL_SECONDS: z.coerce.number().int().min(5).default(30),
+  WORKER_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v !== "false" && v !== "0"),
+  /** Reps for `pnpm seed`. Real numbers stay in .env, never in code. */
+  REP_NAME: optional,
+  REP_PHONE: optional,
+  BACKUP_REP_NAME: optional,
+  BACKUP_REP_PHONE: optional,
   HOOK_SECRET: optional,
   /** Shared with the Next.js server only. Browsers never see it. */
   SERVER_SECRET: optional,

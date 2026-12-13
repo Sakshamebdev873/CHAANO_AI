@@ -1,11 +1,12 @@
 import type { Lead } from "../generated/prisma/client.js";
+import { track } from "../lib/background.js";
 import { KippsError, kipps } from "../lib/kipps.js";
 import { logger } from "../lib/logger.js";
 import { mapLimit } from "../lib/mapLimit.js";
 import { prisma } from "../lib/prisma.js";
 import { toKippsContact, toKippsPayload } from "./leadService.js";
 
-export type SyncOutcome = "synced" | "skipped:junk" | "skipped:no_consent" | "skipped:not_configured" | "skipped:missing" | "failed";
+export type SyncOutcome = "synced" | "skipped:simulated" | "skipped:junk" | "skipped:no_consent" | "skipped:not_configured" | "skipped:missing" | "failed";
 
 /** Uploads at least this big go to Kipps in one bulk_upload_text call instead of one upsert each. */
 const BULK_MIN = 5;
@@ -14,6 +15,8 @@ const errorDetail = (err: unknown) =>
   err instanceof KippsError ? { message: err.message, status: err.status ?? null } : { message: String(err) };
 
 function skipReason(lead: Lead): SyncOutcome | undefined {
+  // Synthetic leads from `pnpm simulate` have made-up numbers: they must never reach Kipps or WhatsApp.
+  if (lead.isSimulated) return "skipped:simulated";
   if (lead.stage === "JUNK" || lead.stage === "OPTOUT") return "skipped:junk";
   if (!lead.consentAt) return "skipped:no_consent";
   if (!kipps.isConfigured()) return "skipped:not_configured";
@@ -23,10 +26,10 @@ function skipReason(lead: Lead): SyncOutcome | undefined {
 /**
  * Push one lead to Kipps. Junk and non-consenting leads never reach Kipps: no credits spent, no WhatsApp sent.
  *  1. Contact upsert through the Contacts REST API (skipped when a bulk upload already did it).
- *  2. If the Triage workflow webhook is set, push the lead there too. That starts qualification,
- *     and it is the backup route for the contact when step 1 fails.
+ *  2. If the Triage workflow webhook is set (and this is not a contactOnly refresh), push the lead there
+ *     too. That starts qualification, and it is the backup route for the contact when step 1 fails.
  */
-export async function syncLeadToKipps(leadId: string, opts: { contactDone?: boolean } = {}): Promise<SyncOutcome> {
+export async function syncLeadToKipps(leadId: string, opts: { contactDone?: boolean; contactOnly?: boolean } = {}): Promise<SyncOutcome> {
   const lead = await prisma.lead.findUnique({ where: { id: leadId } });
   if (!lead) return "skipped:missing";
 
@@ -50,7 +53,8 @@ export async function syncLeadToKipps(leadId: string, opts: { contactDone?: bool
     }
   }
 
-  if (kipps.isTriageConfigured()) {
+  // contactOnly: a field refresh after qualification. Pushing to the workflow again would restart the chat.
+  if (kipps.isTriageConfigured() && !opts.contactOnly) {
     const payload = toKippsPayload(lead);
     try {
       const response = await kipps.triggerWorkflow(payload);
@@ -105,4 +109,9 @@ export function enqueueKippsSync(leadIds: string[]): void {
     );
     logger.info({ total: outcomes.length, bulk: done.size }, "kipps batch sync done");
   })().catch((err) => logger.error({ err }, "kipps batch sync crashed"));
+}
+
+/** Refresh a lead's Kipps contact fields (score, tier, why_hot...) in the background. Never restarts the workflow. */
+export function refreshKippsContact(leadId: string): void {
+  track(syncLeadToKipps(leadId, { contactOnly: true }), "kipps contact refresh");
 }

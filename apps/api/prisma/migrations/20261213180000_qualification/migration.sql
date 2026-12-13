@@ -1,0 +1,2 @@
+ALTER TABLE "Lead" ADD COLUMN "visitSlotText" TEXT,
+ADD COLUMN "whyHot" TEXT;

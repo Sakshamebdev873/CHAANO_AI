@@ -1,0 +1,173 @@
+// Integration tests for qualification → tier → escalation → ack, against a real Postgres.
+// Run with: DB_TESTS=1 pnpm test
+import request from "supertest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { createApp } from "./app.js";
+import { drain } from "./lib/background.js";
+import { prisma } from "./lib/prisma.js";
+import { ackToken, escalateDue } from "./services/escalationService.js";
+
+const run = process.env.DB_TESTS === "1";
+const app = createApp();
+const HOOK = { "X-Chhaano-Secret": "test-secret" };
+const SERVER = { "X-Server-Secret": "test-server-secret" };
+
+const HOT = {
+  phone: "+91 98123 40001",
+  name: "Rahul",
+  budget: "90 lakh",
+  bhk: "3BHK",
+  locality: "Wakad",
+  timeline: "2 mahine",
+  loan_status: "pre-approved",
+  decision_maker: "khud",
+  visit_slot: "Sat 21 Dec, 11am",
+  lead_status: "Hot",
+  lead_score: 84,
+};
+
+/** Post a save and wait for its after-response writes, as the next Kipps call would see them. */
+async function save(body: Record<string, unknown>) {
+  const res = await request(app).post("/hooks/kipps/qualification").set(HOOK).send(body);
+  await drain();
+  return res;
+}
+
+describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
+  beforeEach(async () => {
+    await prisma.escalation.deleteMany();
+    await prisma.qualification.deleteMany();
+    await prisma.event.deleteMany();
+    await prisma.enquiry.deleteMany();
+    await prisma.lead.deleteMany();
+    await prisma.rep.deleteMany();
+    await prisma.rep.createMany({
+      data: [
+        { name: "Asha", phone: "+919800000101", isBackup: false },
+        { name: "Bharat", phone: "+919800000102", isBackup: true },
+      ],
+    });
+  });
+  afterAll(async () => {
+    await prisma.$disconnect();
+  });
+
+  it("rejects calls without the hook secret", async () => {
+    const res = await request(app).post("/hooks/kipps/qualification").send(HOT);
+    expect(res.status).toBe(401);
+  });
+
+  it("hot buyer: two Qualification rows, VISIT_BOOKED, escalation for the primary rep, card logged", async () => {
+    await request(app).post("/api/leads").send({ phone: "9812340001", source: "99acres", consent: true });
+    await drain();
+
+    const t0 = Date.now();
+    const res = await request(app).post("/hooks/kipps/qualification").set(HOOK).send(HOT);
+    expect(Date.now() - t0).toBeLessThan(2000); // Kipps gives up at ~5 sec; the writes come after the reply
+    await drain();
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, tier: "HOT", stage: "VISIT_BOOKED" });
+
+    const lead = await prisma.lead.findUniqueOrThrow({
+      where: { phone: "+919812340001" },
+      include: { qualifications: true, escalations: { include: { rep: true } }, events: true },
+    });
+    expect(lead.tier).toBe("HOT");
+    expect(lead.visitSlotText).toBe("Sat 21 Dec, 11am");
+    expect(lead.whyHot).toMatch(/^Score \d+/);
+    expect(lead.qualifications.map((q) => q.source).sort()).toEqual(["KIPPS_AGENT", "RUBRIC"]);
+    expect(lead.qualifications.find((q) => q.source === "KIPPS_AGENT")).toMatchObject({ score: 84, tier: "HOT" });
+    expect(lead.escalations).toHaveLength(1);
+    expect(lead.escalations[0]?.rep.name).toBe("Asha");
+    expect(lead.events.map((e) => e.type)).toEqual(expect.arrayContaining(["qual.saved", "escalation.opened", "card.logged"]));
+  });
+
+  it("a second save does not open a second escalation, and keeps the booked visit", async () => {
+    await save(HOT);
+    const again = await save({ phone: HOT.phone, notes: "floor plan bhejo" });
+    expect(again.body.stage).toBe("VISIT_BOOKED");
+    expect(await prisma.escalation.count()).toBe(1);
+  });
+
+  it("an unknown phone becomes a WhatsApp-inbound lead", async () => {
+    const res = await save({ phone: "9812340002", timeline: "next year" });
+    expect(res.body.tier).toBe("COLD");
+    const lead = await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340002" } });
+    expect(lead.sources).toEqual(["whatsapp"]);
+    expect(lead.consentSource).toBe("whatsapp:inbound");
+  });
+
+  it("broker → JUNK; STOP → OPTOUT, and OPTOUT sticks", async () => {
+    const broker = await save({ phone: "9812340003", notes: "main broker hoon" });
+    expect(broker.body).toMatchObject({ tier: "JUNK", stage: "JUNK" });
+
+    await save({ phone: "9812340004", notes: "STOP" });
+    const later = await save({ ...HOT, phone: "9812340004" });
+    expect(later.body.stage).toBe("OPTOUT");
+    expect(await prisma.escalation.count({ where: { lead: { phone: "+919812340004" } } })).toBe(0);
+  });
+
+  it("bad payloads: 400 without a phone, 422 for a junk number", async () => {
+    expect((await save({ budget: "1 Cr" })).status).toBe(400);
+    expect((await save({ phone: "123456" })).status).toBe(422);
+  });
+
+  it("rep ack over WhatsApp closes the escalation", async () => {
+    await save(HOT);
+    const res = await request(app).post("/hooks/kipps/rep-ack").set(HOOK).send({ rep_phone: "98000 00101" });
+    expect(res.body).toMatchObject({ ok: true, already: false });
+    const esc = await prisma.escalation.findFirstOrThrow();
+    expect(esc.status).toBe("ACKED");
+    expect(esc.ackedAt).not.toBeNull();
+  });
+
+  it("web ack: signed token works, a forged one does not", async () => {
+    await save(HOT);
+    const esc = await prisma.escalation.findFirstOrThrow();
+
+    const forged = await request(app).post("/api/ack").set(SERVER).send({ token: `${esc.id}.AAAAAAAAAAAAAAAAAAAAAAAA` });
+    expect(forged.status).toBe(404);
+
+    const view = await request(app).get(`/api/ack/${ackToken(esc.id)}`).set(SERVER);
+    expect(view.body).toMatchObject({ status: "PENDING", rep: "Asha", lead: { firstName: "Rahul" } });
+
+    const ok = await request(app).post("/api/ack").set(SERVER).send({ token: ackToken(esc.id) });
+    expect(ok.body).toMatchObject({ ok: true, leadName: "Rahul" });
+    const twice = await request(app).post("/api/ack").set(SERVER).send({ token: ackToken(esc.id) });
+    expect(twice.body.already).toBe(true);
+  });
+
+  it("no ack by dueAt: the worker escalates once to the backup rep", async () => {
+    await save(HOT);
+    const later = new Date(Date.now() + 16 * 60_000);
+
+    expect(await escalateDue(later)).toBe(1);
+    expect(await escalateDue(later)).toBe(0); // the backup's row is not due yet
+
+    const rows = await prisma.escalation.findMany({ include: { rep: true }, orderBy: { createdAt: "asc" } });
+    expect(rows.map((r) => [r.rep.name, r.status])).toEqual([
+      ["Asha", "ESCALATED"],
+      ["Bharat", "PENDING"],
+    ]);
+
+    // The backup's own timeout ends the chain.
+    expect(await escalateDue(new Date(Date.now() + 40 * 60_000))).toBe(1);
+    expect(await prisma.escalation.count()).toBe(2);
+  });
+
+  it("GET /api/stats/funnel counts the funnel", async () => {
+    await request(app).post("/api/leads").send({ phone: "9812340001", source: "99acres" });
+    await request(app).post("/api/leads").send({ phone: "9812340001", source: "magicbricks" });
+    await request(app).post("/api/leads").send({ phone: "9999999999", source: "meta" });
+    await save(HOT);
+
+    const res = await request(app).get("/api/stats/funnel").set(SERVER);
+    expect(res.status).toBe(200);
+    const f = Object.fromEntries(res.body.funnel.map((s: { key: string; value: number }) => [s.key, s.value]));
+    expect(f).toMatchObject({ enquiries: 3, unique: 2, real: 1, hot: 1 });
+    expect(res.body.duplicatesMerged).toBe(1);
+    expect(res.body.junkBySource).toEqual(expect.arrayContaining([expect.objectContaining({ source: "meta", junk: 1 })]));
+    expect(res.body.escalations.pending).toBe(1);
+  });
+});

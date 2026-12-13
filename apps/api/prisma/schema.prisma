@@ -56,6 +56,10 @@ model Lead {
   purpose        String?
   decisionMaker  String?
   visitSlot      DateTime?
+  /// The slot as the agent wrote it ("Sat 21 Dec, 11am"); visitSlot is set only when it parses.
+  visitSlotText  String?
+  /// One line on why this tier, for the rep's card and Kipps' why_hot field.
+  whyHot         String?
   junkReason     String?
   consentSource  String?
   consentAt      DateTime?

@@ -136,7 +136,8 @@ export function toKippsContact(lead: Lead): KippsContactBody {
   if (lead.project) fields.project = lead.project;
   if (lead.leadScore !== null) fields.lead_score = lead.leadScore;
   if (lead.tier) fields.tier = lead.tier.charAt(0) + lead.tier.slice(1).toLowerCase();
-  if (lead.visitSlot) fields.visit_slot = lead.visitSlot.toISOString();
+  if (lead.visitSlotText || lead.visitSlot) fields.visit_slot = lead.visitSlotText ?? lead.visitSlot?.toISOString();
+  if (lead.whyHot) fields.why_hot = lead.whyHot;
 
   const body: KippsContactBody = {
     phone_number: lead.phone,

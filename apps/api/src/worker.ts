@@ -1,0 +1,43 @@
+import { env } from "./env.js";
+import { logger } from "./lib/logger.js";
+import { escalateDue } from "./services/escalationService.js";
+import { pollKippsQualifications } from "./services/kippsPoll.js";
+
+/**
+ * In-process worker. Every WORKER_INTERVAL_SECONDS: move overdue escalations to the backup rep.
+ * Every KIPPS_POLL_SECONDS (when a Triage campaign is set): read new qualification results from Kipps.
+ * A tick never overlaps the previous one. State lives in Postgres, so a restart just carries on.
+ */
+export function startWorker(): () => void {
+  if (!env.WORKER_ENABLED) {
+    logger.info("worker disabled (WORKER_ENABLED=false)");
+    return () => undefined;
+  }
+
+  let running = false;
+  let lastPoll = 0;
+
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const moved = await escalateDue();
+      if (moved > 0) logger.info({ moved }, "escalations moved to backup rep");
+
+      if (env.KIPPS_TRIAGE_CAMPAIGN_ID && Date.now() - lastPoll >= env.KIPPS_POLL_SECONDS * 1000) {
+        lastPoll = Date.now();
+        await pollKippsQualifications();
+      }
+    } catch (err) {
+      logger.error({ err }, "worker tick failed");
+    } finally {
+      running = false;
+    }
+  };
+
+  const timer = setInterval(() => void tick(), env.WORKER_INTERVAL_SECONDS * 1000);
+  timer.unref();
+  void tick();
+  logger.info({ everySeconds: env.WORKER_INTERVAL_SECONDS, escalationMinutes: env.ESCALATION_MINUTES, kippsPoll: Boolean(env.KIPPS_TRIAGE_CAMPAIGN_ID) }, "worker started");
+  return () => clearInterval(timer);
+}
