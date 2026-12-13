@@ -1,3 +1,3 @@
-export * from "./phone.js";
-export * from "./lead.js";
-export * from "./junk.js";
+export * from "./phone";
+export * from "./lead";
+export * from "./junk";

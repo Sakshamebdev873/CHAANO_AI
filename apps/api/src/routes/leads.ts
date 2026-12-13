@@ -91,7 +91,8 @@ leadsRouter.post("/api/leads/upload", requireDashboard, upload.single("file"), a
   });
 
   const results = await mapLimit([...groups.values()], 8, (g) => upsertLeadGroup(g));
-  const toSync = results.filter((r) => r.lead.stage !== "JUNK").map((r) => r.lead.id);
+  // Only consenting, non-junk leads reach Kipps (syncLeadToKipps re-checks both).
+  const toSync = results.filter((r) => r.lead.stage !== "JUNK" && r.lead.consentAt).map((r) => r.lead.id);
   enqueueKippsSync(toSync);
 
   res.json({

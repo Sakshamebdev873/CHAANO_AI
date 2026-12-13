@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-ink: #0a0a0a;
+  --color-paper: #ffffff;
+  --color-soft: #5c5c5c;
+  --color-faint: #9a9a9a;
+  --color-line: rgba(10, 10, 10, 0.12);
+  --color-chip: rgba(10, 10, 10, 0.05);
+  --color-stop: #8a2c0d;
+  --font-display: var(--font-instrument-serif), Georgia, serif;
+  --font-sans: var(--font-plex-sans), system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html {
+  background: var(--color-paper);
+  color: var(--color-ink);
+}
+
+body {
+  font-family: var(--font-sans);
+  font-feature-settings: "ss01", "tnum";
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
+/* The one orchestrated moment: a lead's checks resolve top to bottom. */
+@keyframes step-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.step-reveal {
+  animation: step-in 420ms var(--ease-out-soft) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .step-reveal {
+    animation: none;
+  }
+}

@@ -1,0 +1,37 @@
+import type { Metadata } from "next";
+import { IBM_Plex_Mono, IBM_Plex_Sans, Instrument_Serif } from "next/font/google";
+import Link from "next/link";
+import { Toaster } from "sonner";
+import "./globals.css";
+
+const display = Instrument_Serif({ variable: "--font-instrument-serif", subsets: ["latin"], weight: "400" });
+const sans = IBM_Plex_Sans({ variable: "--font-plex-sans", subsets: ["latin"], weight: ["400", "500", "600"] });
+const mono = IBM_Plex_Mono({ variable: "--font-plex-mono", subsets: ["latin"], weight: ["400", "500"] });
+
+export const metadata: Metadata = {
+  title: "Chhaano",
+  description: "Sort 500 property leads down to the buyers worth a call.",
+};
+
+export default function RootLayout({ children }: LayoutProps<"/">) {
+  return (
+    <html lang="en" className={`${display.variable} ${sans.variable} ${mono.variable} antialiased`}>
+      <body className="min-h-dvh">
+        <header className="border-b border-line">
+          <div className="mx-auto flex max-w-6xl items-baseline justify-between px-5 py-4 sm:px-8">
+            <Link href="/intake" className="font-display text-2xl leading-none">
+              Chhaano
+            </Link>
+            <nav className="text-sm text-soft">
+              <Link href="/intake" className="text-ink">
+                Intake
+              </Link>
+            </nav>
+          </div>
+        </header>
+        {children}
+        <Toaster position="bottom-center" toastOptions={{ className: "font-sans" }} />
+      </body>
+    </html>
+  );
+}

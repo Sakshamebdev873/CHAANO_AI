@@ -1,4 +1,4 @@
-import { normalizePhone } from "./phone.js";
+import { normalizePhone } from "./phone";
 
 export type JunkReason =
   | "invalid_phone"

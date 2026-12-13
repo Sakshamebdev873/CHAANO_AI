@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { junkPrecheck, leadInputSchema, normalizePhone } from "./index.js";
+import { junkPrecheck, leadInputSchema, normalizePhone } from "./index";
 
 describe("normalizePhone", () => {
   it.each([

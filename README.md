@@ -29,6 +29,9 @@ cp .env.example apps/api/.env        # fill DATABASE_URL (Neon), HOOK_SECRET, Ki
 pnpm --filter @chhaano/api db:deploy  # apply migrations
 pnpm dev:api                          # http://localhost:4000/health
 pnpm --filter @chhaano/api kipps:check  # free Kipps credential test
+
+cp apps/web/.env.example apps/web/.env.local
+pnpm dev:web                          # http://localhost:3000/intake
 ```
 
 Tests: `pnpm test`. The API's database integration tests run with `DB_TESTS=1 pnpm --filter @chhaano/api test` against the `DATABASE_URL` database (they wipe the lead tables, so never point this at production).
