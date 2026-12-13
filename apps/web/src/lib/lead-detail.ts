@@ -1,0 +1,73 @@
+/** A lead as /api/leads/:id returns it, and how its timeline reads. Shared by the lead page and the call queue. */
+
+export interface Signal {
+  key: string;
+  label: string;
+  points: number;
+  max: number;
+  why: string;
+}
+
+export interface LeadDetail {
+  id: string;
+  phone: string;
+  firstName: string | null;
+  project: string | null;
+  location: string | null;
+  budget: string | null;
+  bhk: string | null;
+  timelineMonths: number | null;
+  loanStatus: string | null;
+  purpose: string | null;
+  decisionMaker: string | null;
+  visitSlotText: string | null;
+  stage: string;
+  tier: string | null;
+  leadScore: number | null;
+  whyHot: string | null;
+  junkReason: string | null;
+  enquiryCount: number;
+  sources: string[];
+  consentSource: string | null;
+  isSimulated: boolean;
+  kippsSyncedAt: string | null;
+  createdAt: string;
+  qualifications: { id: string; source: string; score: number | null; tier: string | null; summary: string | null; fields: { signals?: Signal[] }; createdAt: string }[];
+  escalations: { id: string; status: string; dueAt: string; ackedAt: string | null; rep: { name: string; isBackup: boolean } }[];
+  events: { id: string; type: string; payload: Record<string, unknown>; createdAt: string }[];
+}
+
+export const when = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
+
+/** What each audit event means, in a line. The timeline is the "agent trace" in the demo. */
+export const EVENT_TEXT: Record<string, string> = {
+  "lead.created": "Lead created",
+  "lead.merged": "Same number again: merged",
+  "lead.junk": "Junk at intake",
+  "kipps.upsert": "Saved to Kipps Contacts",
+  "kipps.upsert.failed": "Kipps contact save failed",
+  "kipps.workflow": "Sent into the Kipps Triage workflow",
+  "kipps.workflow.failed": "Kipps workflow push failed",
+  "kipps.skipped": "Not sent to Kipps",
+  "qual.saved": "WhatsApp agent saved the answers",
+  "escalation.opened": "Hot: card for the rep, timer started",
+  "escalation.no_rep": "Hot, but no rep is set up",
+  "escalation.acked": "Rep called the buyer",
+  "escalation.timeout": "Rep did not confirm in time",
+  "escalation.backup": "Sent to the backup rep",
+  "card.logged": "Rep card ready (WhatsApp not connected yet)",
+  "card.sent": "Rep card sent on WhatsApp",
+  "card.failed": "Rep card failed to send",
+  "call.started": "Voice call started",
+  "call.failed": "Voice call failed",
+};
+
+export function eventDetail(e: LeadDetail["events"][number]): string {
+  const p = e.payload;
+  if (e.type === "qual.saved") return `${p.tier} · score ${p.score}${p.kippsTier ? ` · Kipps said ${p.kippsTier}` : ""}`;
+  if (e.type === "lead.merged") return `enquiry #${p.enquiryCount} from ${(p.sources as string[] | undefined)?.join(", ")}`;
+  if (e.type === "kipps.skipped") return String(p.reason ?? "");
+  if (e.type.startsWith("escalation.") && p.rep) return String(p.rep);
+  if (e.type.endsWith(".failed") && p.message) return String(p.message);
+  return "";
+}

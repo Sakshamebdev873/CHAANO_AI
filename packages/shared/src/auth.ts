@@ -16,6 +16,16 @@ export const loginSchema = z.object({
   password: z.string().min(1, "Enter your password.").max(128),
 });
 
+/** Profile page: the name is the only field a user changes themselves (email is the login). */
+export const profileSchema = z.object({
+  name: z.string().trim().min(1, "Enter your name.").max(80),
+});
+
+export const passwordChangeSchema = z.object({
+  currentPassword: z.string().min(1, "Enter your current password.").max(128),
+  newPassword: password,
+});
+
 export type SignupInput = z.output<typeof signupSchema>;
 export type LoginInput = z.output<typeof loginSchema>;
 
@@ -24,4 +34,10 @@ export interface PublicUser {
   id: string;
   name: string;
   email: string;
+}
+
+/** The profile page's view of a user. */
+export interface UserProfile extends PublicUser {
+  createdAt: string;
+  updatedAt: string;
 }

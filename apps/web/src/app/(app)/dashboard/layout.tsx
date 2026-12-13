@@ -1,51 +1,48 @@
 import { io } from "next/cache";
 import Link from "next/link";
 import { type ReactNode, Suspense } from "react";
+import { SideNav, SideNavStatic, SideNewLead, SideUser } from "@/components/app-sidebar";
 import { FractalGlass } from "@/components/fractal-glass";
 import { glassFonts } from "@/components/glass-fonts";
 import { getSessionUser } from "@/lib/session";
-import { logout } from "../(auth)/actions";
 import "./dash.css";
 
-/** Dark fractal glass frame for /dashboard and the lead pages under it. */
+/** Dark fractal glass app shell for everything under /dashboard: sidebar on the left, the page on the right. */
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   return (
     <div className={`dash ${glassFonts}`}>
       <div className="dash-bg" aria-hidden="true">
         <FractalGlass intensity={0.6} />
       </div>
-      <header className="dash-top">
-        <div className="dash-wrap dash-top-in">
+      <div className="app">
+        <aside className="side" aria-label="Sidebar">
           {/* "/" has its own root layout; Link falls back to a full page load there. */}
-          <Link href="/" className="dash-logo">
+          <Link href="/" className="side-logo">
             Chhaano
           </Link>
-          <nav aria-label="Main" className="dash-nav">
-            <Link href="/intake">Add a lead</Link>
-            <Link href="/dashboard" className="on">
-              Dashboard
-            </Link>
-          </nav>
-          <div className="dash-user">
+          <SideNewLead />
+          <Suspense fallback={<SideNavStatic />}>
+            <SideNav />
+          </Suspense>
+          <div className="side-foot">
+            <p className="side-live">
+              <span className="side-dot" aria-hidden="true" />
+              Live · updates every few sec
+            </p>
             {/* Reads the session cookie, so it streams in behind a boundary. */}
-            <Suspense fallback={null}>
-              <SignedInAs />
+            <Suspense fallback={<div className="side-user" aria-hidden="true" />}>
+              <SignedInUser />
             </Suspense>
-            <form action={logout}>
-              <button type="submit" className="dash-ghost">
-                Log out
-              </button>
-            </form>
           </div>
-        </div>
-      </header>
-      {children}
+        </aside>
+        <div className="app-main">{children}</div>
+      </div>
     </div>
   );
 }
 
-async function SignedInAs() {
+async function SignedInUser() {
   await io(); // the token check reads the clock, so this renders per request, not into the static shell
   const user = await getSessionUser();
-  return user ? <span className="dash-who">Logged in as {user.name}</span> : null;
+  return user ? <SideUser name={user.name} /> : null;
 }

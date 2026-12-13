@@ -13,6 +13,7 @@ import { healthRouter } from "./routes/health.js";
 import { hooksRouter } from "./routes/hooks.js";
 import { leadsRouter } from "./routes/leads.js";
 import { statsRouter } from "./routes/stats.js";
+import { workspaceRouter } from "./routes/workspace.js";
 import { UploadError } from "./services/upload.js";
 
 export function createApp() {
@@ -32,6 +33,7 @@ export function createApp() {
   app.use(filesRouter);
   app.use(escalationsRouter);
   app.use(statsRouter);
+  app.use(workspaceRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: "not_found" });

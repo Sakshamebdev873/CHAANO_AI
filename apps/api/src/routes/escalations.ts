@@ -44,6 +44,16 @@ escalationsRouter.get("/api/ack/:token", ackLimiter, requireServer, async (req, 
   res.json({ status: esc.status, dueAt: esc.dueAt, ackedAt: esc.ackedAt, rep: esc.rep.name, lead: esc.lead });
 });
 
+/** The dashboard's "Mark as called": same close as the rep's own ack, by escalation id. */
+escalationsRouter.post("/api/escalations/:id/ack", requireServer, async (req, res) => {
+  const result = await ackEscalation(String(req.params.id), "web");
+  if (!result.ok) {
+    res.status(404).json({ error: "not_found" });
+    return;
+  }
+  res.json(result);
+});
+
 /** Open escalations for the dashboard: who is waiting on which rep, and for how long. */
 escalationsRouter.get("/api/escalations", requireServer, async (_req, res) => {
   const rows = await prisma.escalation.findMany({

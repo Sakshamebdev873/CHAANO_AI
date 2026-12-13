@@ -3,93 +3,25 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { JUNK_TEXT, TierBadge } from "@/components/lead-labels";
+import { MarkCalledButton } from "@/components/mark-called-button";
 import { STAGE_LABEL, formatPhone } from "@/lib/api";
+import { EVENT_TEXT, eventDetail, type LeadDetail, when } from "@/lib/lead-detail";
 import { serverApi } from "@/lib/server-api";
 import { requireSession } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Lead | Chhaano" };
 
-interface Signal {
-  key: string;
-  label: string;
-  points: number;
-  max: number;
-  why: string;
-}
-
-interface LeadDetail {
-  id: string;
-  phone: string;
-  firstName: string | null;
-  project: string | null;
-  location: string | null;
-  budget: string | null;
-  bhk: string | null;
-  timelineMonths: number | null;
-  loanStatus: string | null;
-  purpose: string | null;
-  decisionMaker: string | null;
-  visitSlotText: string | null;
-  stage: string;
-  tier: string | null;
-  leadScore: number | null;
-  whyHot: string | null;
-  junkReason: string | null;
-  enquiryCount: number;
-  sources: string[];
-  consentSource: string | null;
-  isSimulated: boolean;
-  kippsSyncedAt: string | null;
-  createdAt: string;
-  qualifications: { id: string; source: string; score: number | null; tier: string | null; summary: string | null; fields: { signals?: Signal[] }; createdAt: string }[];
-  escalations: { id: string; status: string; dueAt: string; ackedAt: string | null; rep: { name: string; isBackup: boolean } }[];
-  events: { id: string; type: string; payload: Record<string, unknown>; createdAt: string }[];
-}
-
-const when = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
-
-/** What each audit event means, in a line. The timeline is the "agent trace" in the demo. */
-const EVENT_TEXT: Record<string, string> = {
-  "lead.created": "Lead created",
-  "lead.merged": "Same number again: merged",
-  "lead.junk": "Junk at intake",
-  "kipps.upsert": "Saved to Kipps Contacts",
-  "kipps.upsert.failed": "Kipps contact save failed",
-  "kipps.workflow": "Sent into the Kipps Triage workflow",
-  "kipps.workflow.failed": "Kipps workflow push failed",
-  "kipps.skipped": "Not sent to Kipps",
-  "qual.saved": "WhatsApp agent saved the answers",
-  "escalation.opened": "Hot: card for the rep, timer started",
-  "escalation.no_rep": "Hot, but no rep is set up",
-  "escalation.acked": "Rep called the buyer",
-  "escalation.timeout": "Rep did not confirm in time",
-  "escalation.backup": "Sent to the backup rep",
-  "card.logged": "Rep card ready (WhatsApp not connected yet)",
-  "card.sent": "Rep card sent on WhatsApp",
-  "card.failed": "Rep card failed to send",
-  "call.started": "Voice call started",
-  "call.failed": "Voice call failed",
-};
-
-function eventDetail(e: LeadDetail["events"][number]): string {
-  const p = e.payload;
-  if (e.type === "qual.saved") return `${p.tier} · score ${p.score}${p.kippsTier ? ` · Kipps said ${p.kippsTier}` : ""}`;
-  if (e.type === "lead.merged") return `enquiry #${p.enquiryCount} from ${(p.sources as string[] | undefined)?.join(", ")}`;
-  if (e.type === "kipps.skipped") return String(p.reason ?? "");
-  if (e.type.startsWith("escalation.") && p.rep) return String(p.rep);
-  if (e.type.endsWith(".failed") && p.message) return String(p.message);
-  return "";
-}
-
 export default function LeadPage({ params }: PageProps<"/dashboard/leads/[id]">) {
   return (
-    <main className="mx-auto max-w-6xl px-5 pb-24 sm:px-8">
-      <p className="pt-10 text-sm">
-        <Link href="/dashboard" className="text-soft underline-offset-4 hover:text-ink hover:underline">
-          ← Dashboard
+    <main className="dash-page">
+      <nav aria-label="Breadcrumb" className="text-sm text-soft">
+        <Link href="/dashboard/leads" className="underline-offset-4 hover:text-ink hover:underline">
+          Leads
         </Link>
-      </p>
-      <Suspense fallback={<p className="mt-10 text-faint">Loading lead…</p>}>
+        <span aria-hidden="true"> / </span>
+        <span className="text-ink">Lead</span>
+      </nav>
+      <Suspense fallback={<p className="text-faint">Loading lead…</p>}>
         <LeadView params={params} />
       </Suspense>
     </main>
@@ -125,9 +57,11 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
     ["In Kipps", lead.kippsSyncedAt ? when.format(new Date(lead.kippsSyncedAt)) : lead.isSimulated ? "never (simulated)" : "not yet"],
   ];
 
+  const open = lead.escalations.find((e) => e.status === "PENDING" || e.status === "ESCALATED");
+
   return (
-    <>
-      <div className="mt-6 flex flex-wrap items-end justify-between gap-6">
+    <div>
+      <div className="flex flex-wrap items-end justify-between gap-6">
         <div>
           <h1 className="font-display text-5xl leading-[1.05] sm:text-6xl">{lead.firstName ?? "No name"}</h1>
           <p className="mt-3 font-mono text-soft">
@@ -147,14 +81,24 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
         </div>
       </div>
 
+      <div className="mt-6 flex flex-wrap gap-3">
+        <a href={`tel:${lead.phone}`} className="dash-btn dash-btn-pri">
+          Call {lead.firstName ?? "buyer"}
+        </a>
+        {open ? <MarkCalledButton escalationId={open.id} /> : null}
+        <Link href="/dashboard/queue" className="dash-btn">
+          Call queue
+        </Link>
+      </div>
+
       {lead.whyHot || lead.junkReason ? (
         <p className="mt-8 max-w-[70ch] border-l-2 border-ink pl-4 text-lg leading-relaxed">
           {lead.whyHot ?? (lead.junkReason ? (JUNK_TEXT[lead.junkReason] ?? lead.junkReason) : "")}
         </p>
       ) : null}
 
-      <div className="mt-14 grid gap-14 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-        <section>
+      <div className="mt-10 grid gap-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <section className="dash-panel">
           <h2 className="font-display text-3xl">How the score adds up</h2>
           {signals.length === 0 ? (
             <p className="mt-4 text-soft">Not scored yet. The score comes once the WhatsApp agent saves the buyer&apos;s answers.</p>
@@ -204,7 +148,7 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
           </ol>
         </section>
 
-        <aside>
+        <aside className="dash-panel">
           <h2 className="font-display text-3xl">Details</h2>
           <dl className="mt-5 divide-y divide-line border-y border-line text-[15px]">
             {facts.map(([label, value]) => (
@@ -239,6 +183,6 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
           ) : null}
         </aside>
       </div>
-    </>
+    </div>
   );
 }

@@ -1,6 +1,6 @@
 /* Dashboard: the fractal glass look of the home page and log in.
    The app's Tailwind colours are CSS variables (globals.css @theme), so swapping them here
-   turns LiveBoard, UploadPanel, TierBadge and the lead page dark without touching them. */
+   turns UploadPanel, TierBadge and the lead page dark without touching them. */
 
 body:has(.dash) {
   background: #050505;
@@ -70,61 +70,233 @@ body:has(.dash) > header {
   box-sizing: border-box;
 }
 
-/* Header */
-.dash-top {
+/* App shell: sidebar + page */
+.app {
+  display: flex;
+  min-height: 100dvh;
+}
+.app-main {
+  flex: 1;
+  min-width: 0;
+}
+.side {
   position: sticky;
   top: 0;
-  z-index: 20;
-  border-bottom: 1px solid var(--color-line);
-  background: rgba(5, 5, 5, 0.55);
+  height: 100dvh;
+  width: 248px;
+  flex: none;
+  box-sizing: border-box;
+  padding: 24px 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  border-right: 1px solid var(--color-line);
+  background: rgba(7, 7, 7, 0.82);
   backdrop-filter: blur(14px) saturate(1.2);
   -webkit-backdrop-filter: blur(14px) saturate(1.2);
 }
-.dash-top-in {
-  height: 68px;
-  display: flex;
-  align-items: center;
-  gap: 36px;
-}
-.dash-logo {
+.side-logo {
+  padding: 0 12px;
   font-family: var(--font-auth-serif), Georgia, serif;
   font-style: italic;
-  font-size: 28px;
-  line-height: 1;
+  font-size: 30px;
+  line-height: 1.1;
   color: #fff;
   text-decoration: none;
 }
-.dash-nav {
+.side-new {
+  margin: 20px 0 10px;
+  min-height: 42px;
   display: flex;
-  gap: 24px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 999px;
+  background: #f4f4f4;
+  color: #0b0b0b;
   font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background 0.2s;
 }
-.dash-nav a {
+.side-new:hover {
+  background: #fff;
+}
+.side-label {
+  margin: 14px 12px 6px;
+  font: 11px/1 var(--font-auth-mono), ui-monospace, monospace;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.6);
+}
+.side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.side-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  padding: 0 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.72);
+  text-decoration: none;
   white-space: nowrap;
+  transition: color 0.2s, background 0.2s;
+}
+.side-link:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.05);
+}
+.side-link[aria-current="page"],
+.side-user[aria-current="page"] {
+  color: #fff;
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.side-badge {
+  margin-left: auto;
+  min-width: 20px;
+  text-align: center;
+  border-radius: 999px;
+  padding: 1px 7px;
+  background: #f4f4f4;
+  color: #0b0b0b;
+  font-size: 12px;
+  font-weight: 600;
+}
+.side-foot {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.side-live {
+  margin: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.64);
+}
+.side-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #9fe0b8;
+}
+.side-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  color: rgba(255, 255, 255, 0.72);
+  text-decoration: none;
+  transition: background 0.2s;
+}
+.side-user:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+.side-avatar {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #f4f4f4;
+  color: #0b0b0b;
+  font-size: 13px;
+  font-weight: 600;
+}
+.side-user-meta {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  line-height: 1.3;
+}
+.side-user-meta b {
+  font-weight: 500;
+  color: #fff;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-user-meta span {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.64);
+}
+
+/* Buttons and chips used across the pages */
+.dash-btn {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
-  color: var(--color-soft);
-  text-decoration: none;
-  transition: color 0.2s;
-}
-.dash-nav a:hover,
-.dash-nav a.on {
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.04);
   color: #fff;
-}
-.dash-nav a.on {
-  text-decoration: underline;
-  text-underline-offset: 8px;
-  text-decoration-color: rgba(255, 255, 255, 0.5);
-}
-.dash-user {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 16px;
+  font: inherit;
   font-size: 14px;
-  color: var(--color-soft);
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s;
 }
+.dash-btn:hover {
+  border-color: rgba(255, 255, 255, 0.5);
+  background: rgba(255, 255, 255, 0.08);
+}
+.dash-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.dash-btn-pri {
+  background: #f4f4f4;
+  border-color: #f4f4f4;
+  color: #0b0b0b;
+  font-weight: 500;
+}
+.dash-btn-pri:hover {
+  background: #fff;
+  border-color: #fff;
+}
+.dash-btn-sm {
+  min-height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+.dash-input {
+  box-sizing: border-box;
+  min-height: 42px;
+  width: 100%;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  padding: 0 14px;
+}
+.dash-input:focus-visible {
+  outline: 2px solid #f4f4f4;
+  outline-offset: 1px;
+}
+
 .dash-ghost {
   white-space: nowrap;
   height: 40px;
@@ -144,6 +316,27 @@ body:has(.dash) > header {
 }
 
 /* Page */
+.dash-page {
+  box-sizing: border-box;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 36px 40px 96px;
+  display: grid;
+  gap: 24px;
+}
+.dash-page > * {
+  min-width: 0;
+}
+.dash-page .dash-h1 {
+  font-size: clamp(40px, 4.6vw, 56px);
+}
+.dash-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
 .dash-main {
   padding-top: 56px;
   padding-bottom: 96px;
@@ -186,8 +379,9 @@ body:has(.dash) > header {
 /* Glass panel */
 .dash-panel {
   position: relative;
-  border-radius: 28px;
-  padding: 36px;
+  box-sizing: border-box;
+  border-radius: 24px;
+  padding: 26px;
   background: linear-gradient(180deg, rgba(20, 20, 20, 0.62), rgba(12, 12, 12, 0.5));
   border: 1px solid rgba(255, 255, 255, 0.12);
   backdrop-filter: blur(20px) saturate(1.3);
@@ -210,25 +404,53 @@ body:has(.dash) > header {
   }
 }
 
+@media (max-width: 900px) {
+  .app {
+    flex-direction: column;
+  }
+  .side {
+    z-index: 20;
+    height: auto;
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 14px;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-line);
+  }
+  .side-logo {
+    font-size: 24px;
+    padding-right: 6px;
+  }
+  .side-new {
+    margin: 0;
+    padding: 0 14px;
+  }
+  .side-nav {
+    flex-direction: row;
+  }
+  .side-label,
+  .side-live,
+  .side-user-meta,
+  .side-new-text {
+    display: none;
+  }
+  .side-foot {
+    margin: 0 0 0 auto;
+    padding: 0;
+    border: 0;
+    flex-direction: row;
+  }
+}
+
 @media (max-width: 700px) {
   .dash-wrap {
     padding: 0 18px;
   }
-  .dash-top-in {
-    gap: 14px;
-  }
-  .dash-logo {
-    font-size: 24px;
-  }
-  .dash-nav {
-    gap: 14px;
-    font-size: 13px;
-  }
-  .dash-ghost {
-    padding: 0 14px;
-  }
-  .dash-user .dash-who {
-    display: none;
+  .dash-page {
+    padding: 24px 18px 64px;
+    gap: 18px;
   }
   .dash-main {
     padding-top: 36px;

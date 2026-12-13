@@ -60,6 +60,8 @@ export interface FunnelStats {
   scope: Scope;
   funnel: { key: string; label: string; value: number }[];
   tiers: Record<"HOT" | "WARM" | "COLD" | "UNKNOWN" | "JUNK" | "NEW", number>;
+  /** Lead count per stage; stages with no leads are missing. */
+  stages: Partial<Record<string, number>>;
   visitsBooked: number;
   optedOut: number;
   duplicatesMerged: number;
@@ -67,6 +69,43 @@ export interface FunnelStats {
   junkByReason: { reason: string; count: number }[];
   escalations: { pending: number; escalated: number; acked: number; medianAckMinutes: number | null };
   updatedAt: string;
+}
+
+/** An open escalation: a Hot lead waiting on a rep's call (PENDING) or handed to the backup (ESCALATED). */
+export interface EscalationRow {
+  id: string;
+  status: "PENDING" | "ESCALATED";
+  dueAt: string;
+  createdAt: string;
+  rep: { name: string; isBackup: boolean };
+  lead: { id: string; firstName: string | null; phone: string; leadScore: number | null; whyHot: string | null };
+}
+
+export interface RepRow {
+  id: string;
+  name: string;
+  phone: string;
+  isBackup: boolean;
+  pending: number;
+  acked: number;
+  missed: number;
+  medianAckMinutes: number | null;
+}
+
+export interface WorkspaceInfo {
+  escalationMinutes: number;
+  connections: { kipps: boolean; whatsappAgent: boolean; voice: boolean; storage: boolean };
+}
+
+export interface StoredFileView {
+  id: string;
+  purpose: string;
+  fileName: string;
+  bytes: number;
+  stored: boolean;
+  storageError: string | null;
+  meta: { kind?: string; rows?: number; created?: number; merged?: number; junk?: number; rejected?: number } | null;
+  createdAt: string;
 }
 
 export const TIER_LABEL: Record<string, string> = { HOT: "Hot", WARM: "Warm", COLD: "Cold", UNKNOWN: "No reply", JUNK: "Junk" };
@@ -122,4 +161,16 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}, base: st
 export function formatPhone(e164: string): string {
   const m = /^\+91(\d{5})(\d{5})$/.exec(e164);
   return m ? `+91 ${m[1]} ${m[2]}` : e164;
+}
+
+/** "Asha Rao" -> "AR", for avatars. */
+export function initials(name: string): string {
+  return (
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase())
+      .join("") || "?"
+  );
 }

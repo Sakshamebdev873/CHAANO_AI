@@ -20,10 +20,10 @@ export async function serverApi<T>(path: string, init: RequestInit = {}): Promis
   return (await res.json()) as T;
 }
 
-/** POST for routes where a non-2xx status is an expected answer (login, signup). */
-export async function serverPost(path: string, body: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
+/** POST (or PATCH) for routes where a non-2xx status is an expected answer (login, signup, profile). */
+export async function serverPost(path: string, body: unknown, method: "POST" | "PATCH" = "POST"): Promise<{ status: number; body: Record<string, unknown> }> {
   const res = await fetch(`${SERVER_API_URL}${path}`, {
-    method: "POST",
+    method,
     headers: serverHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(body),
     cache: "no-store",
@@ -47,6 +47,23 @@ export async function proxyGet(request: Request, path: string, allow: readonly s
   const qs = params.toString();
   try {
     const res = await fetch(`${SERVER_API_URL}${path}${qs ? `?${qs}` : ""}`, { headers: serverHeaders(), cache: "no-store" });
+    return new Response(await res.text(), { status: res.status, headers: { "Content-Type": res.headers.get("content-type") ?? "application/json" } });
+  } catch {
+    return Response.json({ error: "api_unreachable" }, { status: 502 });
+  }
+}
+
+/** Same-origin POST proxy (login cookie checked here, server secret added). Sends the JSON body on as is. */
+export async function proxyPost(request: Request, path: string): Promise<Response> {
+  if (!(await getSessionUser())) return Response.json({ error: "unauthorized" }, { status: 401 });
+  const body = await request.text();
+  try {
+    const res = await fetch(`${SERVER_API_URL}${path}`, {
+      method: "POST",
+      headers: serverHeaders({ "Content-Type": "application/json" }),
+      body: body || "{}",
+      cache: "no-store",
+    });
     return new Response(await res.text(), { status: res.status, headers: { "Content-Type": res.headers.get("content-type") ?? "application/json" } });
   } catch {
     return Response.json({ error: "api_unreachable" }, { status: 502 });

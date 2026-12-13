@@ -59,6 +59,7 @@ statsRouter.get("/api/stats/funnel", requireServer, async (req, res) => {
       { key: "hot", label: "Hot: to a rep", value: hot },
     ],
     tiers: { HOT: hot, WARM: warm, COLD: cold, UNKNOWN: tierCount("UNKNOWN"), JUNK: junk, NEW: tierCount(null) },
+    stages: Object.fromEntries(stages.map((s) => [s.stage, s._count._all])),
     visitsBooked: stageCount("VISIT_BOOKED"),
     optedOut: stageCount("OPTOUT"),
     duplicatesMerged: (totals._sum.enquiryCount ?? 0) - unique,
