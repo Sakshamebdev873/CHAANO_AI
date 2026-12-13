@@ -29,6 +29,7 @@ cp .env.example apps/api/.env        # fill DATABASE_URL (Neon), HOOK_SECRET, Ki
 pnpm --filter @chhaano/api db:deploy  # apply migrations
 pnpm dev:api                          # http://localhost:4000/health
 pnpm --filter @chhaano/api kipps:check  # free Kipps credential test
+pnpm --filter @chhaano/api storage:check  # Cloudinary round trip (uploads, reads, deletes a tiny file)
 
 cp apps/web/.env.example apps/web/.env.local   # set SIGNUP_CODE, SESSION_SECRET, SERVER_SECRET
 pnpm dev:web                          # http://localhost:3000, sign up at /signup

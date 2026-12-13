@@ -111,6 +111,16 @@ export const storage = {
     };
   },
 
+  /** Delete a file. Returns true when Cloudinary removed it. */
+  async remove(obj: { key: string; resourceType: ResourceType; access?: "private" | "public" }): Promise<boolean> {
+    const res = (await client().uploader.destroy(obj.key, {
+      resource_type: obj.resourceType,
+      type: (obj.access ?? "private") === "private" ? "private" : "upload",
+      invalidate: true,
+    })) as { result?: string };
+    return res.result === "ok";
+  },
+
   /** Short-lived download link for a private file (default 5 minutes). */
   signedUrl(obj: { key: string; resourceType: ResourceType; format?: string | null }, ttlSeconds = 300): { url: string; expiresAt: Date } {
     const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
