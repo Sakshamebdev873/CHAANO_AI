@@ -1,0 +1,153 @@
+import { junkPrecheck, leadInputSchema, type LeadParsed } from "@chhaano/shared";
+import { Router } from "express";
+import { rateLimit } from "express-rate-limit";
+import multer from "multer";
+import { z } from "zod";
+import type { Prisma } from "../generated/prisma/client.js";
+import { mapLimit } from "../lib/mapLimit.js";
+import { prisma } from "../lib/prisma.js";
+import { requireDashboard } from "../middleware/auth.js";
+import { enqueueKippsSync, syncLeadToKipps } from "../services/kippsSync.js";
+import { type LeadGroup, upsertLeadGroup } from "../services/leadService.js";
+import { isTruthy, parseLeadFile } from "../services/upload.js";
+
+export const leadsRouter = Router();
+
+const formLimiter = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: "draft-8", legacyHeaders: false });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
+
+/** One lead from the intake form. Judges fill this live, so it waits for the Kipps sync. */
+leadsRouter.post("/api/leads", formLimiter, async (req, res) => {
+  const input = leadInputSchema.parse(req.body);
+  const junk = junkPrecheck({ phone: input.phone, firstName: input.firstName });
+  if (junk.isJunk && !junk.e164) {
+    res.status(422).json({ error: "invalid_phone", message: "That doesn't look like a valid Indian mobile number." });
+    return;
+  }
+
+  const { lead, created } = await upsertLeadGroup({
+    e164: junk.e164 as string,
+    inputs: [input],
+    raws: [req.body],
+    ...(junk.isJunk ? { junkReason: junk.reason } : {}),
+  });
+  const kipps = await syncLeadToKipps(lead.id);
+
+  res.status(created ? 201 : 200).json({
+    leadId: lead.id,
+    phone: lead.phone,
+    created,
+    duplicate: !created,
+    enquiryCount: lead.enquiryCount,
+    stage: lead.stage,
+    junkReason: lead.junkReason,
+    kipps,
+  });
+});
+
+const uploadFieldsSchema = z.object({
+  consent: z.string().optional(),
+  consentSource: z.string().trim().max(120).optional(),
+  source: z.string().trim().toLowerCase().max(40).optional(),
+});
+
+/** Broker's Excel/CSV. Dedupes inside the file first, then against the DB. */
+leadsRouter.post("/api/leads/upload", requireDashboard, upload.single("file"), async (req, res) => {
+  if (!req.file) {
+    res.status(400).json({ error: "file_required", message: "Attach a .csv or .xlsx file as `file`." });
+    return;
+  }
+  const fields = uploadFieldsSchema.parse(req.body ?? {});
+  const { kind, rows } = await parseLeadFile(req.file.buffer, req.file.originalname);
+  const fileConsent = isTruthy(fields.consent);
+
+  const rejected: { row: number; reason: string }[] = [];
+  const groups = new Map<string, LeadGroup>();
+
+  rows.forEach((raw, i) => {
+    const rowNumber = i + 2; // header is row 1
+    const parsed = leadInputSchema.safeParse({
+      ...raw,
+      source: raw.source ?? fields.source ?? kind,
+      consent: fileConsent || isTruthy(raw.consent),
+      consentSource: fields.consentSource,
+    });
+    if (!parsed.success) {
+      rejected.push({ row: rowNumber, reason: parsed.error.issues[0]?.message ?? "invalid row" });
+      return;
+    }
+    const input: LeadParsed = parsed.data;
+    const junk = junkPrecheck({ phone: input.phone, firstName: input.firstName });
+    if (junk.isJunk && !junk.e164) {
+      rejected.push({ row: rowNumber, reason: junk.reason });
+      return;
+    }
+    const e164 = junk.e164 as string;
+    const group = groups.get(e164) ?? { e164, inputs: [], raws: [] };
+    group.inputs.push(input);
+    group.raws.push(raw);
+    if (junk.isJunk && !group.junkReason) group.junkReason = junk.reason;
+    groups.set(e164, group);
+  });
+
+  const results = await mapLimit([...groups.values()], 8, (g) => upsertLeadGroup(g));
+  const toSync = results.filter((r) => r.lead.stage !== "JUNK").map((r) => r.lead.id);
+  enqueueKippsSync(toSync);
+
+  res.json({
+    file: req.file.originalname,
+    rows: rows.length,
+    rejected,
+    uniquePhones: groups.size,
+    duplicatesInFile: rows.length - rejected.length - groups.size,
+    created: results.filter((r) => r.created).length,
+    merged: results.filter((r) => !r.created).length,
+    junk: results.filter((r) => r.lead.stage === "JUNK").length,
+    kippsQueued: toSync.length,
+  });
+});
+
+const listQuery = z.object({
+  tier: z.enum(["HOT", "WARM", "COLD", "UNKNOWN", "JUNK"]).optional(),
+  stage: z.enum(["NEW", "CONTACTED", "QUALIFYING", "HOT_HANDED_OFF", "VISIT_BOOKED", "WARM", "COLD", "JUNK", "OPTOUT"]).optional(),
+  q: z.string().trim().max(80).optional(),
+  simulated: z.enum(["true", "false"]).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  cursor: z.string().optional(),
+});
+
+leadsRouter.get("/api/leads", requireDashboard, async (req, res) => {
+  const { tier, stage, q, simulated, limit, cursor } = listQuery.parse(req.query);
+  const where: Prisma.LeadWhereInput = {
+    ...(tier ? { tier } : {}),
+    ...(stage ? { stage } : {}),
+    ...(simulated ? { isSimulated: simulated === "true" } : {}),
+    ...(q ? { OR: [{ phone: { contains: q } }, { firstName: { contains: q, mode: "insensitive" } }, { project: { contains: q, mode: "insensitive" } }] } : {}),
+  };
+  const leads = await prisma.lead.findMany({
+    where,
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: limit + 1,
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+  });
+  const hasMore = leads.length > limit;
+  const page = hasMore ? leads.slice(0, limit) : leads;
+  res.json({ leads: page, nextCursor: hasMore ? page.at(-1)?.id : null });
+});
+
+leadsRouter.get("/api/leads/:id", requireDashboard, async (req, res) => {
+  const lead = await prisma.lead.findUnique({
+    where: { id: req.params.id },
+    include: {
+      enquiries: { orderBy: { createdAt: "asc" } },
+      qualifications: { orderBy: { createdAt: "desc" } },
+      escalations: { orderBy: { createdAt: "desc" }, include: { rep: true } },
+      events: { orderBy: { createdAt: "asc" }, take: 200 },
+    },
+  });
+  if (!lead) {
+    res.status(404).json({ error: "not_found" });
+    return;
+  }
+  res.json({ lead });
+});

@@ -1,0 +1,122 @@
+import type { JunkReason, KippsContactPayload, LeadParsed } from "@chhaano/shared";
+import { Prisma } from "../generated/prisma/client.js";
+import type { Lead } from "../generated/prisma/client.js";
+import { prisma } from "../lib/prisma.js";
+
+/** All rows for one phone number from a single intake (one form post, or one file). */
+export interface LeadGroup {
+  e164: string;
+  inputs: LeadParsed[];
+  raws: unknown[];
+  junkReason?: JunkReason;
+  isSimulated?: boolean;
+}
+
+export interface UpsertResult {
+  lead: Lead;
+  created: boolean;
+}
+
+const PROFILE_FIELDS = ["firstName", "project", "location", "budget", "bhk"] as const;
+
+/** First non-empty value across the rows, so later rows only fill gaps. */
+function firstDefined<K extends (typeof PROFILE_FIELDS)[number]>(inputs: LeadParsed[], key: K): string | undefined {
+  for (const input of inputs) {
+    const v = input[key];
+    if (v) return v;
+  }
+  return undefined;
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
+}
+
+/**
+ * Dedupe on phone. A new number creates a Lead; a known number bumps enquiryCount,
+ * adds its sources and only fills profile fields that are still empty.
+ * Every row becomes an Enquiry, and the change is logged as an Event.
+ */
+export async function upsertLeadGroup(group: LeadGroup): Promise<UpsertResult> {
+  const profile = Object.fromEntries(PROFILE_FIELDS.map((k) => [k, firstDefined(group.inputs, k)])) as Record<
+    (typeof PROFILE_FIELDS)[number],
+    string | undefined
+  >;
+  const newSources = [...new Set(group.inputs.map((i) => i.source))];
+  const consenting = group.inputs.find((i) => i.consent);
+  const consentSource = consenting ? (consenting.consentSource ?? `${consenting.source}:opt-in`) : undefined;
+  const count = group.inputs.length;
+
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await prisma.$transaction(async (tx) => {
+        const existing = await tx.lead.findUnique({ where: { phone: group.e164 } });
+
+        let lead: Lead;
+        if (!existing) {
+          lead = await tx.lead.create({
+            data: {
+              phone: group.e164,
+              ...profile,
+              enquiryCount: count,
+              sources: newSources,
+              isSimulated: group.isSimulated ?? false,
+              ...(consentSource ? { consentSource, consentAt: new Date() } : {}),
+              ...(group.junkReason ? { stage: "JUNK", tier: "JUNK", junkReason: group.junkReason } : {}),
+            },
+          });
+        } else {
+          const fill: Prisma.LeadUpdateInput = {};
+          for (const k of PROFILE_FIELDS) if (!existing[k] && profile[k]) fill[k] = profile[k];
+          if (consentSource && !existing.consentAt) Object.assign(fill, { consentSource, consentAt: new Date() });
+          lead = await tx.lead.update({
+            where: { id: existing.id },
+            data: {
+              ...fill,
+              enquiryCount: { increment: count },
+              sources: [...new Set([...existing.sources, ...newSources])],
+            },
+          });
+        }
+
+        await tx.enquiry.createMany({
+          data: group.inputs.map((input, i) => ({
+            leadId: lead.id,
+            source: input.source,
+            raw: (group.raws[i] ?? {}) as Prisma.InputJsonValue,
+          })),
+        });
+        await tx.event.create({
+          data: {
+            leadId: lead.id,
+            type: existing ? "lead.merged" : group.junkReason ? "lead.junk" : "lead.created",
+            payload: { sources: newSources, rows: count, enquiryCount: lead.enquiryCount, junkReason: group.junkReason ?? null },
+          },
+        });
+        return { lead, created: !existing };
+      });
+    } catch (err) {
+      // Two requests raced to create the same phone: the retry finds the row and merges.
+      if (attempt === 0 && isUniqueViolation(err)) continue;
+      throw err;
+    }
+  }
+}
+
+export function toKippsPayload(lead: Lead): KippsContactPayload {
+  const payload: KippsContactPayload = {
+    phone: lead.phone,
+    source: lead.sources.at(-1) ?? "form",
+    sources: lead.sources.join(","),
+    enquiry_count: lead.enquiryCount,
+    stage: lead.stage.toLowerCase(),
+  };
+  if (lead.firstName) payload.first_name = lead.firstName;
+  if (lead.project) payload.project = lead.project;
+  if (lead.location) payload.location = lead.location;
+  if (lead.budget) payload.budget_form = lead.budget;
+  if (lead.bhk) payload.bhk_form = lead.bhk;
+  if (lead.consentSource) payload.consent_source = lead.consentSource;
+  if (lead.junkReason) payload.junk_reason = lead.junkReason;
+  return payload;
+}
