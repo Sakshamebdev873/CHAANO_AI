@@ -10,6 +10,7 @@ const SERVER = { "X-Server-Secret": "test-server-secret" };
 
 describe.skipIf(!run)("api (db)", () => {
   beforeEach(async () => {
+    await prisma.storedFile.deleteMany();
     await prisma.event.deleteMany();
     await prisma.enquiry.deleteMany();
     await prisma.lead.deleteMany();
