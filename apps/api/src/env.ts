@@ -17,7 +17,8 @@ const schema = z.object({
   KIPPS_WHATSAPP_AGENT_ID: optional,
   KIPPS_VOICEBOT_ID: optional,
   HOOK_SECRET: optional,
-  DASHBOARD_PASSWORD: optional,
+  /** Shared with the Next.js server only. Browsers never see it. */
+  SERVER_SECRET: optional,
   LLM_API_KEY: optional,
 });
 

@@ -1,13 +1,10 @@
 "use client";
 
-import { useId, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useId, useState } from "react";
 import { toast } from "sonner";
-import { apiFetch, type UploadSummary } from "@/lib/api";
-import { inputClass } from "./field";
-
-const KEY_STORAGE = "chhaano.dashboardKey";
-const noopSubscribe = () => () => {};
-const readStoredKey = () => sessionStorage.getItem(KEY_STORAGE) ?? "";
+import { ApiError, apiFetch, type UploadSummary } from "@/lib/api";
 
 const REJECT_TEXT: Record<string, string> = {
   invalid_phone: "not a valid mobile number",
@@ -19,9 +16,8 @@ export function UploadPanel() {
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
   const [consent, setConsent] = useState(false);
-  const storedKey = useSyncExternalStore(noopSubscribe, readStoredKey, () => "");
-  const [typedKey, setDashboardKey] = useState<string | null>(null);
-  const dashboardKey = typedKey ?? storedKey;
+  const router = useRouter();
+  const [loggedOut, setLoggedOut] = useState(false);
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState<UploadSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +39,7 @@ export function UploadPanel() {
     }
     setBusy(true);
     setError(null);
-    sessionStorage.setItem(KEY_STORAGE, dashboardKey);
+    setLoggedOut(false);
     const body = new FormData();
     body.append("file", file);
     if (consent) {
@@ -51,14 +47,13 @@ export function UploadPanel() {
       body.append("consentSource", `upload:${file.name}`);
     }
     try {
-      const res = await apiFetch<UploadSummary>("/api/leads/upload", {
-        method: "POST",
-        headers: dashboardKey ? { "X-Dashboard-Key": dashboardKey } : {},
-        body,
-      });
+      // Same-origin route: the login cookie goes along, and the server adds the API secret.
+      const res = await apiFetch<UploadSummary>("/api/admin/upload", { method: "POST", body }, "");
       setSummary(res);
+      router.refresh(); // reload the leads table below
       toast.success(`List uploaded: ${plural(res.uniquePhones, "lead", "leads")}`);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
       setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
       setBusy(false);
@@ -114,20 +109,7 @@ export function UploadPanel() {
           </span>
         </label>
 
-        <div className="mt-5 flex flex-wrap items-end gap-4">
-          <div className="min-w-56 flex-1">
-            <label htmlFor="dashboardKey" className="text-sm font-medium">
-              Dashboard password
-            </label>
-            <input
-              id="dashboardKey"
-              type="password"
-              autoComplete="current-password"
-              value={dashboardKey}
-              onChange={(e) => setDashboardKey(e.target.value)}
-              className={inputClass}
-            />
-          </div>
+        <div className="mt-5">
           <button
             type="button"
             onClick={upload}
@@ -139,7 +121,12 @@ export function UploadPanel() {
         </div>
         {error ? (
           <p role="alert" className="mt-4 text-stop">
-            {error}
+            {error}{" "}
+            {loggedOut ? (
+              <Link href="/login?next=/dashboard" className="underline underline-offset-4">
+                Log in
+              </Link>
+            ) : null}
           </p>
         ) : null}
       </div>

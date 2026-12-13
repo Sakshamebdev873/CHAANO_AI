@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@chhaano/shared": "workspace:*",
@@ -16,6 +17,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-hook-form": "^7.93.0",
+    "server-only": "^0.0.1",
     "sonner": "^2.0.8",
     "zod": "^4.6.7"
   },

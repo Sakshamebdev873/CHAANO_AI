@@ -31,6 +31,19 @@ export interface UploadSummary {
   kippsQueued: number;
 }
 
+export interface LeadRow {
+  id: string;
+  phone: string;
+  firstName: string | null;
+  project: string | null;
+  stage: string;
+  tier: string | null;
+  enquiryCount: number;
+  sources: string[];
+  junkReason: string | null;
+  createdAt: string;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -44,16 +57,18 @@ export class ApiError extends Error {
 
 const ERROR_TEXT: Record<string, string> = {
   invalid_phone: "That isn't a valid Indian mobile number. Check the digits and try again.",
-  unauthorized: "The dashboard password is wrong.",
+  unauthorized: "You're logged out. Log in again to upload.",
+  api_unreachable: "The Chhaano API isn't answering. Check that it's running.",
   file_required: "Choose a .csv or .xlsx file first.",
 };
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** `base` defaults to the Express API; pass "" for this app's own routes (e.g. /api/admin/*). */
+export async function apiFetch<T>(path: string, init: RequestInit = {}, base: string = API_URL): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${API_URL}${path}`, init);
+    res = await fetch(`${base}${path}`, init);
   } catch {
-    throw new ApiError(`Can't reach the Chhaano API at ${API_URL}. Is it running?`, 0);
+    throw new ApiError(`Can't reach ${base || "the server"}. Is it running?`, 0);
   }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {

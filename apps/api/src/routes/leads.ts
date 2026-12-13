@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { Prisma } from "../generated/prisma/client.js";
 import { mapLimit } from "../lib/mapLimit.js";
 import { prisma } from "../lib/prisma.js";
-import { requireDashboard } from "../middleware/auth.js";
+import { requireServer } from "../middleware/auth.js";
 import { enqueueKippsSync, syncLeadToKipps } from "../services/kippsSync.js";
 import { type LeadGroup, upsertLeadGroup } from "../services/leadService.js";
 import { isTruthy, parseLeadFile } from "../services/upload.js";
@@ -52,7 +52,7 @@ const uploadFieldsSchema = z.object({
 });
 
 /** Broker's Excel/CSV. Dedupes inside the file first, then against the DB. */
-leadsRouter.post("/api/leads/upload", requireDashboard, upload.single("file"), async (req, res) => {
+leadsRouter.post("/api/leads/upload", requireServer, upload.single("file"), async (req, res) => {
   if (!req.file) {
     res.status(400).json({ error: "file_required", message: "Attach a .csv or .xlsx file as `file`." });
     return;
@@ -117,7 +117,7 @@ const listQuery = z.object({
   cursor: z.string().optional(),
 });
 
-leadsRouter.get("/api/leads", requireDashboard, async (req, res) => {
+leadsRouter.get("/api/leads", requireServer, async (req, res) => {
   const { tier, stage, q, simulated, limit, cursor } = listQuery.parse(req.query);
   const where: Prisma.LeadWhereInput = {
     ...(tier ? { tier } : {}),
@@ -136,7 +136,7 @@ leadsRouter.get("/api/leads", requireDashboard, async (req, res) => {
   res.json({ leads: page, nextCursor: hasMore ? page.at(-1)?.id : null });
 });
 
-leadsRouter.get("/api/leads/:id", requireDashboard, async (req, res) => {
+leadsRouter.get("/api/leads/:id", requireServer, async (req, res) => {
   const lead = await prisma.lead.findUnique({
     where: { id: req.params.id },
     include: {

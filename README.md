@@ -30,8 +30,8 @@ pnpm --filter @chhaano/api db:deploy  # apply migrations
 pnpm dev:api                          # http://localhost:4000/health
 pnpm --filter @chhaano/api kipps:check  # free Kipps credential test
 
-cp apps/web/.env.example apps/web/.env.local
-pnpm dev:web                          # http://localhost:3000/intake
+cp apps/web/.env.example apps/web/.env.local   # set DASHBOARD_PASSWORD, SESSION_SECRET, SERVER_SECRET
+pnpm dev:web                          # http://localhost:3000, login at /login
 ```
 
 Tests: `pnpm test`. The API's database integration tests run with `DB_TESTS=1 pnpm --filter @chhaano/api test` against the `DATABASE_URL` database (they wipe the lead tables, so never point this at production).
@@ -43,10 +43,25 @@ Tests: `pnpm test`. The API's database integration tests run with `DB_TESTS=1 pn
 | `GET /health` | — | DB ping |
 | `POST /hooks/kipps/ping` | `X-Chhaano-Secret` | 5-sec latency probe for Kipps API Functions |
 | `POST /api/leads` | rate-limited | One lead: validate → normalise → dedupe → Kipps sync |
-| `POST /api/leads/upload` | `X-Dashboard-Key` | `.csv` / `.xlsx`, deduped inside the file and against the DB |
-| `GET /api/leads`, `GET /api/leads/:id` | `X-Dashboard-Key` | List with filters; detail with enquiries and event trace |
+| `POST /api/leads/upload` | `X-Server-Secret` | `.csv` / `.xlsx`, deduped inside the file and against the DB |
+| `GET /api/leads`, `GET /api/leads/:id` | `X-Server-Secret` | List with filters; detail with enquiries and event trace |
 
 Leads without WhatsApp opt-in, and junk leads, are stored but never sent to Kipps.
+
+## Login
+
+There is one login: the broker's dashboard password (`DASHBOARD_PASSWORD`). Next.js owns it:
+
+```
+Browser --login cookie--> Next.js (/dashboard, /api/admin/*) --X-Server-Secret--> Express
+```
+
+- `/login` checks the password in a Server Action and sets an HMAC-signed, httpOnly cookie (12 h). Five wrong tries lock that IP out for 10 minutes.
+- `proxy.ts` sends logged-out visitors from `/dashboard` to `/login`; pages and routes check the cookie again.
+- Express only serves lead data to callers with `SERVER_SECRET`, which never leaves the servers.
+- The home page and the one-lead form at `/intake` stay public, so judges can add a lead without an account.
+
+Per-broker accounts and signup are on the roadmap (Better Auth + Prisma).
 
 ## Security
 

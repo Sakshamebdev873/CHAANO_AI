@@ -6,6 +6,7 @@ import { prisma } from "./lib/prisma.js";
 
 const run = process.env.DB_TESTS === "1";
 const app = createApp();
+const SERVER = { "X-Server-Secret": "test-server-secret" };
 
 describe.skipIf(!run)("api (db)", () => {
   beforeEach(async () => {
@@ -77,7 +78,7 @@ describe.skipIf(!run)("api (db)", () => {
       "test,9812345603,meta", // junk: test entry
       "C,12345,meta", // rejected: invalid
     ].join("\n");
-    const res = await request(app).post("/api/leads/upload").field("consent", "yes").attach("file", Buffer.from(csv), "leads.csv");
+    const res = await request(app).post("/api/leads/upload").set(SERVER).field("consent", "yes").attach("file", Buffer.from(csv), "leads.csv");
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ rows: 5, uniquePhones: 3, duplicatesInFile: 1, created: 2, merged: 1, junk: 1, kippsQueued: 2 });
     expect(res.body.rejected).toEqual([{ row: 6, reason: "invalid_phone" }]);
@@ -90,10 +91,16 @@ describe.skipIf(!run)("api (db)", () => {
 
   it("GET /api/leads lists and GET /api/leads/:id shows the trace", async () => {
     const created = await request(app).post("/api/leads").send({ phone: "9812345604", firstName: "Asha" });
-    const list = await request(app).get("/api/leads").query({ q: "asha" });
+    const list = await request(app).get("/api/leads").set(SERVER).query({ q: "asha" });
     expect(list.body.leads).toHaveLength(1);
-    const detail = await request(app).get(`/api/leads/${created.body.leadId}`);
+    const detail = await request(app).get(`/api/leads/${created.body.leadId}`).set(SERVER);
     expect(detail.body.lead.events.map((e: { type: string }) => e.type)).toEqual(["lead.created", "kipps.skipped"]);
+  });
+
+  it("lead PII routes need the server secret", async () => {
+    expect((await request(app).get("/api/leads")).status).toBe(401);
+    expect((await request(app).get("/api/leads").set("X-Server-Secret", "wrong")).status).toBe(401);
+    expect((await request(app).post("/api/leads/upload").attach("file", Buffer.from("phone\n9812345678"), "x.csv")).status).toBe(401);
   });
 
   it("hooks need the shared secret", async () => {

@@ -22,18 +22,22 @@ export const requireHookSecret: RequestHandler = (req, res, next) => {
   next();
 };
 
-/** Guards lead PII and uploads. Open when DASHBOARD_PASSWORD is unset (local dev only). */
-export const requireDashboard: RequestHandler = (req, res, next) => {
-  if (!env.DASHBOARD_PASSWORD) {
+/**
+ * Guards lead PII and uploads. Only the Next.js server calls these routes, after it has
+ * checked the user's login cookie; it proves itself with X-Server-Secret.
+ * Open when SERVER_SECRET is unset, but only outside production (local dev).
+ */
+export const requireServer: RequestHandler = (req, res, next) => {
+  if (!env.SERVER_SECRET) {
     if (env.NODE_ENV === "production") {
-      res.status(503).json({ error: "DASHBOARD_PASSWORD is not configured" });
+      res.status(503).json({ error: "SERVER_SECRET is not configured" });
       return;
     }
     next();
     return;
   }
-  const got = req.get("x-dashboard-key") ?? "";
-  if (!safeEqual(got, env.DASHBOARD_PASSWORD)) {
+  const got = req.get("x-server-secret") ?? "";
+  if (!safeEqual(got, env.SERVER_SECRET)) {
     res.status(401).json({ error: "unauthorized" });
     return;
   }
