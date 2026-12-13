@@ -100,6 +100,34 @@ export interface BulkUpsertResult {
 
 export type UpsertResult = { action: "created" | "updated"; contactId?: string };
 
+export interface KippsCustomField {
+  id: string;
+  name: string;
+  type: string;
+  options?: string[] | null;
+}
+
+/** One lead inside a Kipps campaign: where the Lead Qualification result lives. */
+export interface KippsCampaignLead {
+  uuid: string;
+  phone_number?: string | null;
+  lead_status?: string | null;
+  lead_status_params?: Record<string, unknown> | null;
+  status?: string | null;
+  workflow_status?: string | null;
+  last_executed_at?: string | null;
+  contact?: KippsContact | null;
+}
+
+interface Page<T> {
+  count?: number;
+  next?: string | null;
+  results: T[];
+}
+
+/** Some Kipps list endpoints page their results, some return a bare array. */
+const rows = <T>(body: Page<T> | T[]): T[] => (Array.isArray(body) ? body : (body.results ?? []));
+
 const digits = (phone: string) => phone.replace(/\D/g, "");
 
 /** Kipps may store a number with or without the +91, so compare digits, then the last 10. */
@@ -171,6 +199,37 @@ export const kipps = {
 
   /** Free check: a good key lists the org, with its credits and plan. */
   credentialTest: () => request<KippsOrganization[]>(api("/tenant/organizations/")),
+
+  listCustomFields: async (): Promise<KippsCustomField[]> => {
+    const out: KippsCustomField[] = [];
+    let url: string | null = api("/api/v1/contacts/custom-fields/");
+    while (url) {
+      const body: Page<KippsCustomField> | KippsCustomField[] = await request(url);
+      out.push(...rows(body));
+      url = Array.isArray(body) ? null : (body.next ?? null);
+    }
+    return out;
+  },
+
+  createCustomField: (def: { name: string; type: string; options?: readonly string[] }) =>
+    request<KippsCustomField>(api("/api/v1/contacts/custom-fields/"), {
+      method: "POST",
+      body: { name: def.name, type: def.type, ...(def.options ? { options: [...def.options] } : {}) },
+    }),
+
+  /**
+   * One page of a campaign's leads, with the Lead Qualification result (lead_status, lead_status_params).
+   * Used as the backup read when the save_qualification API Function does not reach us.
+   */
+  listCampaignLeads: async (campaignId: string, opts: { leadStatus?: string; page?: number; pageSize?: number } = {}) => {
+    const url = new URL(api("/campaign/leads/"));
+    url.searchParams.set("campaign", campaignId);
+    if (opts.leadStatus) url.searchParams.set("lead_status", opts.leadStatus);
+    url.searchParams.set("page", String(opts.page ?? 1));
+    url.searchParams.set("page_size", String(opts.pageSize ?? 100));
+    const body = await request<Page<KippsCampaignLead> | KippsCampaignLead[]>(url.toString());
+    return { leads: rows(body), hasMore: !Array.isArray(body) && Boolean(body.next) };
+  },
 
   /**
    * Create or update one Contact through the Contacts REST API (no workflow, no WhatsApp).

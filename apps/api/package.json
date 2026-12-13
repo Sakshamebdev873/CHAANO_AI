@@ -13,6 +13,7 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "kipps:check": "tsx src/scripts/kipps-check.ts",
+    "kipps:setup": "tsx src/scripts/kipps-setup.ts",
     "storage:check": "tsx src/scripts/storage-check.ts"
   },
   "dependencies": {
