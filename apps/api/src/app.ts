@@ -1,0 +1,43 @@
+import cors from "cors";
+import express, { type ErrorRequestHandler } from "express";
+import helmet from "helmet";
+import { pinoHttp } from "pino-http";
+import { ZodError } from "zod";
+import { env } from "./env.js";
+import { logger } from "./lib/logger.js";
+import { healthRouter } from "./routes/health.js";
+import { hooksRouter } from "./routes/hooks.js";
+
+export function createApp() {
+  const app = express();
+  app.set("trust proxy", 1);
+  app.disable("x-powered-by");
+
+  app.use(helmet());
+  app.use(cors({ origin: env.WEB_ORIGIN.split(",").map((o) => o.trim()) }));
+  app.use(express.json({ limit: "200kb" }));
+  app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === "/health" } }));
+
+  app.use(healthRouter);
+  app.use(hooksRouter);
+
+  app.use((_req, res) => {
+    res.status(404).json({ error: "not_found" });
+  });
+
+  const onError: ErrorRequestHandler = (err, req, res, _next) => {
+    if (err instanceof ZodError) {
+      res.status(400).json({ error: "validation", issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })) });
+      return;
+    }
+    if (err?.type === "entity.parse.failed") {
+      res.status(400).json({ error: "bad_json" });
+      return;
+    }
+    req.log.error({ err }, "unhandled error");
+    res.status(500).json({ error: "internal" });
+  };
+  app.use(onError);
+
+  return app;
+}

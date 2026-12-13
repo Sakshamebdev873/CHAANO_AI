@@ -1,0 +1,135 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Stage {
+  NEW
+  CONTACTED
+  QUALIFYING
+  HOT_HANDED_OFF
+  VISIT_BOOKED
+  WARM
+  COLD
+  JUNK
+  OPTOUT
+}
+
+enum Tier {
+  HOT
+  WARM
+  COLD
+  UNKNOWN
+  JUNK
+}
+
+enum QualSource {
+  KIPPS_AGENT
+  RUBRIC
+  LLM_SAMPLE
+}
+
+enum EscStatus {
+  PENDING
+  ACKED
+  ESCALATED
+}
+
+model Lead {
+  id             String          @id @default(cuid())
+  phone          String          @unique // E.164
+  firstName      String?
+  project        String?
+  location       String?
+  stage          Stage           @default(NEW)
+  tier           Tier?
+  leadScore      Int?
+  budget         String?
+  bhk            String?
+  timelineMonths Int?
+  loanStatus     String?
+  purpose        String?
+  decisionMaker  String?
+  visitSlot      DateTime?
+  junkReason     String?
+  consentSource  String?
+  consentAt      DateTime?
+  enquiryCount   Int             @default(1)
+  sources        String[]        @default([])
+  isSimulated    Boolean         @default(false)
+  kippsSyncedAt  DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  enquiries      Enquiry[]
+  qualifications Qualification[]
+  escalations    Escalation[]
+  events         Event[]
+
+  @@index([tier, stage])
+  @@index([createdAt])
+}
+
+model Enquiry {
+  id        String   @id @default(cuid())
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  leadId    String
+  source    String // form, csv, excel, meta, 99acres...
+  raw       Json
+  createdAt DateTime @default(now())
+
+  @@index([leadId])
+}
+
+model Qualification {
+  id        String     @id @default(cuid())
+  lead      Lead       @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  leadId    String
+  source    QualSource
+  score     Int?
+  tier      Tier?
+  fields    Json // budget, bhk, timeline... as received
+  summary   String?
+  createdAt DateTime   @default(now())
+
+  @@index([leadId])
+}
+
+model Rep {
+  id          String       @id @default(cuid())
+  name        String
+  phone       String       @unique
+  isBackup    Boolean      @default(false)
+  escalations Escalation[]
+}
+
+model Escalation {
+  id        String    @id @default(cuid())
+  lead      Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  leadId    String
+  rep       Rep       @relation(fields: [repId], references: [id])
+  repId     String
+  status    EscStatus @default(PENDING)
+  dueAt     DateTime
+  ackedAt   DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([status, dueAt])
+}
+
+/// Audit trail, and the source of the dashboard's "agent trace" view.
+model Event {
+  id        String   @id @default(cuid())
+  lead      Lead?    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  leadId    String?
+  type      String // lead.created, kipps.upsert, qual.saved, card.sent...
+  payload   Json
+  createdAt DateTime @default(now())
+
+  @@index([leadId, createdAt])
+  @@index([type, createdAt])
+}
