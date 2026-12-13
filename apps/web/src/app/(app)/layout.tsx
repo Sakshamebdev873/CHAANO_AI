@@ -19,7 +19,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-dvh">
         <header className="border-b border-line">
           <div className="mx-auto flex max-w-6xl items-baseline justify-between px-5 py-4 sm:px-8">
-            <Link href="/intake" className="font-display text-2xl leading-none">
+            {/* "/" has its own root layout; Link falls back to a full page load there. */}
+            <Link href="/" className="font-display text-2xl leading-none">
               Chhaano
             </Link>
             <nav className="text-sm text-soft">

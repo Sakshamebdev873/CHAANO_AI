@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Landing motion script, ported verbatim from landing/agent-v5-before-logo.html.
+    "public/**",
   ]),
 ]);
 
