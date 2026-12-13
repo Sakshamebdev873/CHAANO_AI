@@ -14,7 +14,9 @@
     "db:deploy": "prisma migrate deploy",
     "kipps:check": "tsx src/scripts/kipps-check.ts",
     "kipps:setup": "tsx src/scripts/kipps-setup.ts",
-    "storage:check": "tsx src/scripts/storage-check.ts"
+    "storage:check": "tsx src/scripts/storage-check.ts",
+    "seed": "tsx src/scripts/seed.ts",
+    "simulate": "tsx src/scripts/simulate.ts"
   },
   "dependencies": {
     "@chhaano/shared": "workspace:*",

@@ -8,6 +8,9 @@
   "scripts": {
     "dev:api": "pnpm --filter @chhaano/api dev",
     "dev:web": "pnpm --filter @chhaano/web dev",
+    "simulate": "pnpm --filter @chhaano/api simulate",
+    "seed": "pnpm --filter @chhaano/api seed",
+    "kipps:setup": "pnpm --filter @chhaano/api kipps:setup",
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck"
