@@ -1,4 +1,4 @@
-import { DEMO_PROJECT, HOT_MIN, WARM_MIN, scoreLead } from "@chhaano/shared";
+import { HOT_MIN, WARM_MIN, scoreLead } from "@chhaano/shared";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { JUNK_TEXT } from "@/components/lead-labels";
@@ -9,7 +9,6 @@ import { requireSession } from "@/lib/session";
 export const metadata: Metadata = { title: "WhatsApp agent | Chhaano" };
 
 const nf = new Intl.NumberFormat("en-IN");
-const lakhs = (inr: number) => (inr >= 1e7 ? `₹${+(inr / 1e7).toFixed(2)} Cr` : `₹${Math.round(inr / 1e5)} L`);
 
 /** The rubric's 10 signals and their weights, straight from the scorer the agent's answers go through. */
 const SIGNALS = scoreLead({}).signals.map((s) => ({ key: s.key, label: s.label, max: s.max }));
@@ -83,28 +82,6 @@ export default function AgentPage() {
         </div>
 
         <aside className="grid gap-4">
-          <section className="dash-panel" aria-labelledby="proj-t">
-            <h2 id="proj-t" className="text-xl font-medium tracking-tight">
-              Project it sells
-            </h2>
-            <dl className="mt-3 text-[15px]">
-              {(
-                [
-                  ["Project", DEMO_PROJECT.name],
-                  ["Budget band", `${lakhs(DEMO_PROJECT.budgetMinInr)} to ${lakhs(DEMO_PROJECT.budgetMaxInr)}`],
-                  ["Homes", DEMO_PROJECT.bhks.map((b) => `${b} BHK`).join(", ")],
-                  ["Localities", DEMO_PROJECT.localities.join(", ")],
-                  ["Possession", DEMO_PROJECT.possession === "ready" ? "Ready to move" : "Under construction"],
-                ] as const
-              ).map(([k, v]) => (
-                <div key={k} className="flex justify-between gap-4 border-t border-line py-2.5">
-                  <dt className="text-soft">{k}</dt>
-                  <dd className="text-right capitalize">{v}</dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-
           <section className="dash-panel" aria-labelledby="today-t">
             <h2 id="today-t" className="text-xl font-medium tracking-tight">
               So far

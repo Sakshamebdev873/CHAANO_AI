@@ -76,7 +76,6 @@ async function Profile() {
             {(
               [
                 ["Email", user?.email ?? "–"],
-                ["Role", "Team member"],
                 ["Joined", user ? day.format(new Date(user.createdAt)) : "–"],
               ] as const
             ).map(([k, v]) => (

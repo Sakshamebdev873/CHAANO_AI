@@ -24,7 +24,7 @@ export default function SettingsPage() {
       <div className="grid gap-4 md:grid-cols-3">
         {(
           [
-            ["Project and scoring", "The project the agent sells, and how buyers are scored.", "/dashboard/agent", "Open WhatsApp agent"],
+            ["Scoring", "How the WhatsApp agent scores buyers, and what counts as junk.", "/dashboard/agent", "Open WhatsApp agent"],
             ["Reps and backup", "Who gets Hot leads, and how long before the backup does.", "/dashboard/team", "Open Team & routing"],
             ["Your account", "Your name, password, and logging out.", "/dashboard/profile", "Open your profile"],
           ] as const
