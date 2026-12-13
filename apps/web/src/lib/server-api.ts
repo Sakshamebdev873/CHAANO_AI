@@ -18,3 +18,14 @@ export async function serverApi<T>(path: string, init: RequestInit = {}): Promis
   if (!res.ok) throw new Error(`API ${res.status} on ${path}`);
   return (await res.json()) as T;
 }
+
+/** POST for routes where a non-2xx status is an expected answer (login, signup). */
+export async function serverPost(path: string, body: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await fetch(`${SERVER_API_URL}${path}`, {
+    method: "POST",
+    headers: serverHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(body),
+    cache: "no-store",
+  });
+  return { status: res.status, body: ((await res.json().catch(() => ({}))) as Record<string, unknown>) ?? {} };
+}

@@ -30,8 +30,8 @@ pnpm --filter @chhaano/api db:deploy  # apply migrations
 pnpm dev:api                          # http://localhost:4000/health
 pnpm --filter @chhaano/api kipps:check  # free Kipps credential test
 
-cp apps/web/.env.example apps/web/.env.local   # set DASHBOARD_PASSWORD, SESSION_SECRET, SERVER_SECRET
-pnpm dev:web                          # http://localhost:3000, login at /login
+cp apps/web/.env.example apps/web/.env.local   # set SIGNUP_CODE, SESSION_SECRET, SERVER_SECRET
+pnpm dev:web                          # http://localhost:3000, sign up at /signup
 ```
 
 Tests: `pnpm test`. The API's database integration tests run with `DB_TESTS=1 pnpm --filter @chhaano/api test` against the `DATABASE_URL` database (they wipe the lead tables, so never point this at production).
@@ -48,20 +48,23 @@ Tests: `pnpm test`. The API's database integration tests run with `DB_TESTS=1 pn
 
 Leads without WhatsApp opt-in, and junk leads, are stored but never sent to Kipps.
 
-## Login
+## Accounts: signup and login
 
-There is one login: the broker's dashboard password (`DASHBOARD_PASSWORD`). Next.js owns it:
+People sign up at `/signup` (name, work email, password, team code) and log in at `/login`. Next.js owns the session; Express owns the users table:
 
 ```
-Browser --login cookie--> Next.js (/dashboard, /api/admin/*) --X-Server-Secret--> Express
+Browser --login cookie--> Next.js (/dashboard, /api/admin/*, Server Actions) --X-Server-Secret--> Express
 ```
 
-- `/login` checks the password in a Server Action and sets an HMAC-signed, httpOnly cookie (12 h). Five wrong tries lock that IP out for 10 minutes.
+- **Team code:** every account sees the same team workspace (one broker's leads), so signup needs `SIGNUP_CODE`. Strangers can't create an account; with no code set, signups are closed.
+- **Passwords:** scrypt with a random salt per user (`apps/api/src/lib/password.ts`). Unknown emails still run one scrypt, so response time doesn't reveal who has an account.
+- **Session:** HMAC-signed, httpOnly, SameSite=Lax cookie holding the user id and name, 12 h.
+- **Brute force:** 5 failed logins or wrong team codes lock that IP out for 10 minutes.
 - `proxy.ts` sends logged-out visitors from `/dashboard` to `/login`; pages and routes check the cookie again.
-- Express only serves lead data to callers with `SERVER_SECRET`, which never leaves the servers.
+- Express only answers lead-data and auth routes for callers with `SERVER_SECRET`, which never leaves the servers.
 - The home page and the one-lead form at `/intake` stay public, so judges can add a lead without an account.
 
-Per-broker accounts and signup are on the roadmap (Better Auth + Prisma).
+Roadmap: a separate workspace per broker, password reset by email, inviting teammates from the dashboard.
 
 ## Security
 

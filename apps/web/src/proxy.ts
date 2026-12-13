@@ -3,8 +3,8 @@ import { SESSION_COOKIE, sessionSecret, verifySessionToken } from "./lib/session
 
 /** Optimistic gate in front of the logged-in area. Pages and routes re-check (see lib/session.ts). */
 export function proxy(request: NextRequest) {
-  const ok = verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
-  if (ok) return NextResponse.next();
+  const user = verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
+  if (user) return NextResponse.next();
 
   if (request.nextUrl.pathname.startsWith("/api/")) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });

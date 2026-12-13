@@ -1,33 +1,34 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkPassword, clearFailures, isLockedOut, recordFailure, safeNextPath } from "./password";
+import { afterEach, describe, expect, it } from "vitest";
+import { checkSignupCode, clearFailures, isLockedOut, recordFailure, safeNextPath } from "./login-guard";
 import { SESSION_TTL_SECONDS, sessionSecret, signSession, verifySessionToken } from "./session-token";
 
 const SECRET = "x".repeat(40);
+const USER = { id: "usr_1", name: "Saksham" };
 
 describe("session token", () => {
-  it("round-trips", () => {
-    expect(verifySessionToken(signSession(SECRET), SECRET)).toBe(true);
+  it("round-trips the user", () => {
+    expect(verifySessionToken(signSession(SECRET, USER), SECRET)).toEqual(USER);
   });
 
   it("rejects a token signed with another secret", () => {
-    expect(verifySessionToken(signSession("y".repeat(40)), SECRET)).toBe(false);
+    expect(verifySessionToken(signSession("y".repeat(40), USER), SECRET)).toBeNull();
   });
 
-  it("rejects a tampered payload", () => {
-    const [, sig] = signSession(SECRET).split(".");
-    const forged = Buffer.from(JSON.stringify({ exp: 9_999_999_999 })).toString("base64url");
-    expect(verifySessionToken(`${forged}.${sig}`, SECRET)).toBe(false);
+  it("rejects a payload swapped to another user", () => {
+    const [, sig] = signSession(SECRET, USER).split(".");
+    const forged = Buffer.from(JSON.stringify({ sub: "usr_admin", name: "Admin", exp: 9_999_999_999 })).toString("base64url");
+    expect(verifySessionToken(`${forged}.${sig}`, SECRET)).toBeNull();
   });
 
   it("expires", () => {
     const issued = Date.UTC(2026, 11, 13);
-    const token = signSession(SECRET, issued);
-    expect(verifySessionToken(token, SECRET, issued + (SESSION_TTL_SECONDS - 1) * 1000)).toBe(true);
-    expect(verifySessionToken(token, SECRET, issued + (SESSION_TTL_SECONDS + 1) * 1000)).toBe(false);
+    const token = signSession(SECRET, USER, issued);
+    expect(verifySessionToken(token, SECRET, issued + (SESSION_TTL_SECONDS - 1) * 1000)).toEqual(USER);
+    expect(verifySessionToken(token, SECRET, issued + (SESSION_TTL_SECONDS + 1) * 1000)).toBeNull();
   });
 
   it.each([undefined, "", "abc", "a.b.c", "....", "%%%.%%%"])("rejects junk %j", (t) => {
-    expect(verifySessionToken(t, SECRET)).toBe(false);
+    expect(verifySessionToken(t, SECRET)).toBeNull();
   });
 });
 
@@ -42,14 +43,21 @@ describe("sessionSecret", () => {
   });
 });
 
-describe("checkPassword", () => {
-  beforeEach(() => {
-    process.env.DASHBOARD_PASSWORD = "chhaano-demo";
+describe("checkSignupCode", () => {
+  const saved = process.env.SIGNUP_CODE;
+  afterEach(() => {
+    process.env.SIGNUP_CODE = saved;
   });
-  it("matches only the exact password", () => {
-    expect(checkPassword("chhaano-demo")).toBe(true);
-    expect(checkPassword("chhaano-dem")).toBe(false);
-    expect(checkPassword("")).toBe(false);
+  it("accepts the exact code, ignoring surrounding spaces", () => {
+    process.env.SIGNUP_CODE = "skyline-team";
+    expect(checkSignupCode("skyline-team")).toBe("ok");
+    expect(checkSignupCode("  skyline-team ")).toBe("ok");
+    expect(checkSignupCode("skyline")).toBe("wrong");
+    expect(checkSignupCode("")).toBe("wrong");
+  });
+  it("is closed when no code is configured", () => {
+    delete process.env.SIGNUP_CODE;
+    expect(checkSignupCode("anything")).toBe("closed");
   });
 });
 

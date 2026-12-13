@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { UploadPanel } from "@/components/upload-panel";
-import { logout } from "../login/actions";
+import { getSessionUser } from "@/lib/session";
+import { logout } from "../(auth)/actions";
 import { RecentLeads } from "./recent-leads";
 
 export const metadata: Metadata = { title: "Dashboard | Chhaano" };
@@ -12,11 +13,17 @@ export default function DashboardPage() {
     <main className="mx-auto max-w-6xl px-5 pb-24 sm:px-8">
       <div className="flex flex-wrap items-end justify-between gap-4 pt-12 sm:pt-16">
         <h1 className="font-display text-5xl leading-[1.05] sm:text-6xl">Dashboard</h1>
-        <form action={logout}>
-          <button type="submit" className="rounded-full border border-line px-5 py-2 text-sm font-medium hover:border-ink">
-            Log out
-          </button>
-        </form>
+        <div className="flex items-center gap-4">
+          {/* Reads the session cookie, so it streams in behind a boundary. */}
+          <Suspense fallback={null}>
+            <SignedInAs />
+          </Suspense>
+          <form action={logout}>
+            <button type="submit" className="rounded-full border border-line px-5 py-2 text-sm font-medium hover:border-ink">
+              Log out
+            </button>
+          </form>
+        </div>
       </div>
 
       <section className="mt-12">
@@ -43,4 +50,9 @@ export default function DashboardPage() {
       </section>
     </main>
   );
+}
+
+async function SignedInAs() {
+  const user = await getSessionUser();
+  return user ? <span className="text-sm text-soft">Logged in as {user.name}</span> : null;
 }

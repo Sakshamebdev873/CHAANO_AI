@@ -13,6 +13,7 @@ describe.skipIf(!run)("api (db)", () => {
     await prisma.event.deleteMany();
     await prisma.enquiry.deleteMany();
     await prisma.lead.deleteMany();
+    await prisma.user.deleteMany();
   });
   afterAll(async () => {
     await prisma.$disconnect();
@@ -101,6 +102,47 @@ describe.skipIf(!run)("api (db)", () => {
     expect((await request(app).get("/api/leads")).status).toBe(401);
     expect((await request(app).get("/api/leads").set("X-Server-Secret", "wrong")).status).toBe(401);
     expect((await request(app).post("/api/leads/upload").attach("file", Buffer.from("phone\n9812345678"), "x.csv")).status).toBe(401);
+  });
+
+  describe("auth", () => {
+    const signup = (body: object) => request(app).post("/api/auth/signup").set(SERVER).send(body);
+    const login = (body: object) => request(app).post("/api/auth/login").set(SERVER).send(body);
+
+    it("signs up, then logs in with the same email in any case", async () => {
+      const res = await signup({ name: "Saksham", email: "  Broker@Example.com ", password: "s3cret-pass" });
+      expect(res.status).toBe(201);
+      expect(res.body.user).toMatchObject({ name: "Saksham", email: "broker@example.com" });
+      expect(JSON.stringify(res.body)).not.toContain("scrypt");
+
+      const ok = await login({ email: "BROKER@example.com", password: "s3cret-pass" });
+      expect(ok.status).toBe(200);
+      expect(ok.body.user.id).toBe(res.body.user.id);
+    });
+
+    it("refuses a second account for the same email", async () => {
+      await signup({ name: "A", email: "a@example.com", password: "password-1" });
+      const dup = await signup({ name: "B", email: "A@example.com", password: "password-2" });
+      expect(dup.status).toBe(409);
+      expect(dup.body.error).toBe("email_taken");
+    });
+
+    it("gives the same 401 for a wrong password and an unknown email", async () => {
+      await signup({ name: "A", email: "a@example.com", password: "password-1" });
+      const wrong = await login({ email: "a@example.com", password: "password-2" });
+      const unknown = await login({ email: "nobody@example.com", password: "password-1" });
+      expect([wrong.status, unknown.status]).toEqual([401, 401]);
+      expect(wrong.body).toEqual(unknown.body);
+    });
+
+    it("validates input", async () => {
+      expect((await signup({ name: "A", email: "not-an-email", password: "password-1" })).status).toBe(400);
+      expect((await signup({ name: "A", email: "a@example.com", password: "short" })).status).toBe(400);
+    });
+
+    it("only answers the Next.js server", async () => {
+      const res = await request(app).post("/api/auth/login").send({ email: "a@example.com", password: "password-1" });
+      expect(res.status).toBe(401);
+    });
   });
 
   it("hooks need the shared secret", async () => {

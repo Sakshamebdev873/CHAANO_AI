@@ -3,11 +3,14 @@ import { createHash, timingSafeEqual } from "node:crypto";
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest();
 
-/** Constant-time check against DASHBOARD_PASSWORD (hashing first makes lengths equal). */
-export function checkPassword(input: string): boolean {
-  const expected = process.env.DASHBOARD_PASSWORD;
-  if (!expected) throw new Error("DASHBOARD_PASSWORD is not set");
-  return timingSafeEqual(sha256(input), sha256(expected));
+/**
+ * Signups need the team code (SIGNUP_CODE): every account sees the team's leads,
+ * so strangers must not be able to make one. "closed" when no code is configured.
+ */
+export function checkSignupCode(input: string): "ok" | "wrong" | "closed" {
+  const expected = process.env.SIGNUP_CODE;
+  if (!expected) return "closed";
+  return timingSafeEqual(sha256(input.trim()), sha256(expected)) ? "ok" : "wrong";
 }
 
 /** Same-site path only, so ?next= can't bounce a logged-in user to another site. */
@@ -18,7 +21,7 @@ export function safeNextPath(value: unknown, fallback = "/dashboard"): string {
   return value;
 }
 
-/** In-memory lockout: 5 wrong passwords per IP in 10 minutes. Enough for one broker's dashboard. */
+/** In-memory lockout: 5 failed logins or signups per IP in 10 minutes. */
 const WINDOW_MS = 10 * 60 * 1000;
 const MAX_FAILS = 5;
 const fails = new Map<string, { count: number; first: number }>();

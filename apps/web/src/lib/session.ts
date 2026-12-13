@@ -1,10 +1,12 @@
 import "server-only";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { SESSION_COOKIE, SESSION_TTL_SECONDS, sessionSecret, signSession, verifySessionToken } from "./session-token";
+import { SESSION_COOKIE, SESSION_TTL_SECONDS, type SessionUser, sessionSecret, signSession, verifySessionToken } from "./session-token";
 
-export async function createSession(): Promise<void> {
-  (await cookies()).set(SESSION_COOKIE, signSession(sessionSecret()), {
+export type { SessionUser };
+
+export async function createSession(user: SessionUser): Promise<void> {
+  (await cookies()).set(SESSION_COOKIE, signSession(sessionSecret(), user), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
@@ -17,7 +19,7 @@ export async function deleteSession(): Promise<void> {
   (await cookies()).delete(SESSION_COOKIE);
 }
 
-export async function isLoggedIn(): Promise<boolean> {
+export async function getSessionUser(): Promise<SessionUser | null> {
   return verifySessionToken((await cookies()).get(SESSION_COOKIE)?.value, sessionSecret());
 }
 
@@ -25,6 +27,8 @@ export async function isLoggedIn(): Promise<boolean> {
  * Data Access Layer check. proxy.ts already redirects logged-out visitors, but every
  * server component and route that touches lead data checks again (defence in depth).
  */
-export async function requireSession(): Promise<void> {
-  if (!(await isLoggedIn())) redirect("/login");
+export async function requireSession(): Promise<SessionUser> {
+  const user = await getSessionUser();
+  if (!user) redirect("/login");
+  return user;
 }

@@ -6,6 +6,7 @@ import { pinoHttp } from "pino-http";
 import { ZodError } from "zod";
 import { env } from "./env.js";
 import { logger } from "./lib/logger.js";
+import { authRouter } from "./routes/auth.js";
 import { healthRouter } from "./routes/health.js";
 import { hooksRouter } from "./routes/hooks.js";
 import { leadsRouter } from "./routes/leads.js";
@@ -24,6 +25,7 @@ export function createApp() {
   app.use(healthRouter);
   app.use(hooksRouter);
   app.use(leadsRouter);
+  app.use(authRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: "not_found" });
