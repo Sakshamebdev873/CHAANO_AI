@@ -23,3 +23,16 @@ export function NavLinks() {
     </nav>
   );
 }
+
+/** Same links without the current-page mark: the fallback while the pathname streams in (dynamic routes). */
+export function NavLinksStatic() {
+  return (
+    <nav aria-label="Main" className="flex gap-6 text-sm">
+      {LINKS.map(([href, label]) => (
+        <Link key={href} href={href} className="text-soft hover:text-ink">
+          {label}
+        </Link>
+      ))}
+    </nav>
+  );
+}

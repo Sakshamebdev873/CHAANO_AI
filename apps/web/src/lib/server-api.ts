@@ -1,4 +1,5 @@
 import "server-only";
+import { getSessionUser } from "./session";
 
 /** Express base URL as seen from the Next.js server (may differ from the public one). */
 export const SERVER_API_URL = (process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000").replace(/\/$/, "");
@@ -28,4 +29,26 @@ export async function serverPost(path: string, body: unknown): Promise<{ status:
     cache: "no-store",
   });
   return { status: res.status, body: ((await res.json().catch(() => ({}))) as Record<string, unknown>) ?? {} };
+}
+
+/**
+ * Same-origin GET proxy for the dashboard's polling: login cookie checked here, server secret added,
+ * and only the query keys a route allows are passed on.
+ */
+export async function proxyGet(request: Request, path: string, allow: readonly string[]): Promise<Response> {
+  if (!(await getSessionUser())) return Response.json({ error: "unauthorized" }, { status: 401 });
+
+  const incoming = new URL(request.url).searchParams;
+  const params = new URLSearchParams();
+  for (const key of allow) {
+    const v = incoming.get(key);
+    if (v) params.set(key, v);
+  }
+  const qs = params.toString();
+  try {
+    const res = await fetch(`${SERVER_API_URL}${path}${qs ? `?${qs}` : ""}`, { headers: serverHeaders(), cache: "no-store" });
+    return new Response(await res.text(), { status: res.status, headers: { "Content-Type": res.headers.get("content-type") ?? "application/json" } });
+  } catch {
+    return Response.json({ error: "api_unreachable" }, { status: 502 });
+  }
 }

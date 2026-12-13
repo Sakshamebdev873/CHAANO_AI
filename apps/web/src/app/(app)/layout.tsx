@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans, Instrument_Serif } from "next/font/google";
 import Link from "next/link";
+import { Suspense } from "react";
 import { Toaster } from "sonner";
-import { NavLinks } from "@/components/nav-links";
+import { NavLinks, NavLinksStatic } from "@/components/nav-links";
 import "./globals.css";
 
 const display = Instrument_Serif({ variable: "--font-instrument-serif", subsets: ["latin"], weight: "400" });
@@ -24,7 +25,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Link href="/" className="font-display text-2xl leading-none">
               Chhaano
             </Link>
-            <NavLinks />
+            <Suspense fallback={<NavLinksStatic />}>
+              <NavLinks />
+            </Suspense>
           </div>
         </header>
         {children}

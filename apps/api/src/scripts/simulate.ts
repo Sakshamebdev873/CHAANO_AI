@@ -12,6 +12,10 @@ const { values } = parseArgs({
   options: { count: { type: "string", default: "500" }, seed: { type: "string", default: "2026" }, clear: { type: "boolean", default: false } },
 });
 
+const lakhs = (inr: number) => (inr >= 1e7 ? `${+(inr / 1e7).toFixed(2)} Cr` : `${Math.round(inr / 1e5)}L`);
+const FINANCING = { own_funds: "own funds", pre_approved: "loan pre-approved", checking: "checking loan eligibility", unknown: "not sure" } as const;
+const DECIDER = { self: "self", joint_present: "with spouse, both visit", joint_absent: "spouse/family decides too", someone_else: "for a family member" } as const;
+
 const stageFor = (tier: string, hasVisit: boolean, optout: boolean): Stage => {
   if (optout) return "OPTOUT";
   if (tier === "HOT") return hasVisit ? "VISIT_BOOKED" : "HOT_HANDED_OFF";
@@ -52,8 +56,14 @@ try {
       leadScore: s.junkReason ? null : (s.result?.score ?? null),
       stage: stageFor(tier, Boolean(visit), optout),
       timelineMonths: typeof s.signals?.timeline === "number" ? Math.round(s.signals.timeline) : null,
+      // What the (simulated) chat learned wins over the form, as in a real qualification save.
+      ...(s.signals?.budgetInr ? { budget: lakhs(s.signals.budgetInr) } : {}),
+      ...(s.signals?.bhk ? { bhk: s.signals.bhk } : {}),
+      loanStatus: s.signals?.financing ? FINANCING[s.signals.financing] : null,
+      decisionMaker: s.signals?.decisionMaker ? DECIDER[s.signals.decisionMaker] : null,
+      purpose: s.signals?.motivation && s.signals.motivation !== "none" ? (s.signals.motivation === "investment" ? "investment" : "own home") : null,
       visitSlotText: visit,
-      whyHot: s.junkReason ? (s.result?.reasons.join("; ") ?? s.junkReason) : (s.whyHot ?? null),
+      whyHot: s.junkReason ? (s.result?.reasons.join("; ") ?? null) : (s.whyHot ?? null),
       junkReason: s.junkReason ?? null,
       createdAt: createdAt(i),
     };

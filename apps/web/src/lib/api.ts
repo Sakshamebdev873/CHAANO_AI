@@ -39,13 +39,49 @@ export interface LeadRow {
   phone: string;
   firstName: string | null;
   project: string | null;
+  location: string | null;
+  budget: string | null;
+  bhk: string | null;
   stage: string;
   tier: string | null;
+  leadScore: number | null;
+  whyHot: string | null;
+  visitSlotText: string | null;
   enquiryCount: number;
   sources: string[];
   junkReason: string | null;
+  isSimulated: boolean;
   createdAt: string;
 }
+
+export type Scope = "all" | "real" | "simulated";
+
+export interface FunnelStats {
+  scope: Scope;
+  funnel: { key: string; label: string; value: number }[];
+  tiers: Record<"HOT" | "WARM" | "COLD" | "UNKNOWN" | "JUNK" | "NEW", number>;
+  visitsBooked: number;
+  optedOut: number;
+  duplicatesMerged: number;
+  junkBySource: { source: string; total: number; junk: number; hot: number }[];
+  junkByReason: { reason: string; count: number }[];
+  escalations: { pending: number; escalated: number; acked: number; medianAckMinutes: number | null };
+  updatedAt: string;
+}
+
+export const TIER_LABEL: Record<string, string> = { HOT: "Hot", WARM: "Warm", COLD: "Cold", UNKNOWN: "No reply", JUNK: "Junk" };
+
+export const STAGE_LABEL: Record<string, string> = {
+  NEW: "New",
+  CONTACTED: "Contacted",
+  QUALIFYING: "Qualifying",
+  HOT_HANDED_OFF: "With rep",
+  VISIT_BOOKED: "Visit booked",
+  WARM: "Nurture",
+  COLD: "Re-score later",
+  JUNK: "Junk",
+  OPTOUT: "Opted out",
+};
 
 export class ApiError extends Error {
   constructor(

@@ -53,7 +53,7 @@ statsRouter.get("/api/stats/funnel", requireServer, async (req, res) => {
     funnel: [
       { key: "enquiries", label: "Enquiries in", value: totals._sum.enquiryCount ?? 0 },
       { key: "unique", label: "Unique buyers", value: unique },
-      { key: "real", label: "Junk removed", value: unique - junk },
+      { key: "real", label: "Real buyers (junk out)", value: unique - junk },
       { key: "qualified", label: "Qualified on WhatsApp", value: hot + warm + cold },
       { key: "warm", label: "Warm or hot", value: hot + warm },
       { key: "hot", label: "Hot: to a rep", value: hot },

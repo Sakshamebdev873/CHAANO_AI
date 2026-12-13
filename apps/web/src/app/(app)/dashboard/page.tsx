@@ -1,10 +1,9 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { Suspense } from "react";
+import { LiveBoard } from "@/components/live-board";
 import { UploadPanel } from "@/components/upload-panel";
 import { getSessionUser } from "@/lib/session";
 import { logout } from "../(auth)/actions";
-import { RecentLeads } from "./recent-leads";
 
 export const metadata: Metadata = { title: "Dashboard | Chhaano" };
 
@@ -26,27 +25,17 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <section className="mt-12">
+      <div className="mt-12">
+        <LiveBoard />
+      </div>
+
+      <section className="mt-20 border-t border-line pt-12">
         <h2 className="font-display text-4xl leading-tight">Upload a broker&apos;s list</h2>
         <p className="mt-3 max-w-[60ch] leading-relaxed text-soft">
           Drop the Excel or CSV export from 99acres, MagicBricks or your own sheet. Repeat numbers inside the file and
           numbers you already have are merged into one lead.
         </p>
         <UploadPanel />
-      </section>
-
-      <section className="mt-20 border-t border-line pt-12">
-        <h2 className="font-display text-4xl leading-tight">Latest leads</h2>
-        <p className="mt-3 max-w-[60ch] leading-relaxed text-soft">
-          The 25 newest leads. Single leads come from the{" "}
-          <Link href="/intake" className="underline underline-offset-4">
-            intake form
-          </Link>
-          .
-        </p>
-        <Suspense fallback={<p className="mt-8 text-faint">Loading leads…</p>}>
-          <RecentLeads />
-        </Suspense>
       </section>
     </main>
   );

@@ -85,6 +85,14 @@ export function generateSimulation(opts: { count?: number; seed?: number } = {})
   };
   const int = (lo: number, hi: number) => lo + Math.floor(r() * (hi - lo + 1));
 
+  // Random 10 digits, re-drawn until it is a real Indian mobile range (else the pre-check calls it a landline).
+  const mobileNumber = () => {
+    for (;;) {
+      const n = `${pick(["9", "9", "8", "8", "7", "6"])}${String(int(0, 999_999_999)).padStart(9, "0")}`;
+      if (!junkPrecheck({ phone: n }).isJunk) return n;
+    }
+  };
+
   // 1. Raw enquiries. ~13% are the same buyer again from another portal.
   const enquiries: SimEnquiry[] = [];
   const phones: string[] = [];
@@ -93,7 +101,7 @@ export function generateSimulation(opts: { count?: number; seed?: number } = {})
     let phone: string;
     if (repeat) phone = pick(phones);
     else if (r() < 0.05) phone = pick(["9999999999", "1234567890", "9876543210", "8888888888", "7777777777"]); // junk numbers portals let through
-    else phone = `${pick(["9", "8", "7", "6"])}${String(int(0, 999_999_999)).padStart(9, "0")}`;
+    else phone = mobileNumber();
     phones.push(phone);
     const testEntry = !repeat && r() < 0.02;
     enquiries.push({
@@ -184,10 +192,7 @@ export function generateSimulation(opts: { count?: number; seed?: number } = {})
 }
 
 export function summarize(leads: SimLead[]) {
-  const tiers: Record<string, number> = { HOT: 0, WARM: 0, COLD: 0, UNKNOWN: 0, JUNK: 0 };
-  for (const l of leads) {
-    const t = l.junkReason ? "JUNK" : (l.result?.tier ?? "UNKNOWN");
-    tiers[t] = (tiers[t] ?? 0) + 1;
-  }
+  const tiers = { HOT: 0, WARM: 0, COLD: 0, UNKNOWN: 0, JUNK: 0 };
+  for (const l of leads) tiers[l.junkReason ? "JUNK" : (l.result?.tier ?? "UNKNOWN")]++;
   return { enquiries: leads.reduce((n, l) => n + l.enquiries.length, 0), unique: leads.filter((l) => !l.e164.startsWith("invalid:")).length, tiers };
 }
