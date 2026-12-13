@@ -174,6 +174,7 @@ function UploadFunnel({ summary }: { summary: UploadSummary }) {
         {summary.uniquePhones - summary.junk - summary.kippsQueued > 0
           ? ` ${plural(summary.uniquePhones - summary.junk - summary.kippsQueued, "lead", "leads")} held back for missing WhatsApp opt-in.`
           : ""}
+        {summary.fileStored ? " Original file saved privately." : " Original file not saved (storage is off)."}
       </p>
       {summary.rejected.length ? (
         <details className="mt-4 text-sm">

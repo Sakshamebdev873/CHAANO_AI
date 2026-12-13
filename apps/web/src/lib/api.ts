@@ -29,6 +29,9 @@ export interface UploadSummary {
   merged: number;
   junk: number;
   kippsQueued: number;
+  /** The original file, kept private in Cloudinary. */
+  fileId: string;
+  fileStored: boolean;
 }
 
 export interface LeadRow {

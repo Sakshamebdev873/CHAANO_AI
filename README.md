@@ -45,8 +45,14 @@ Tests: `pnpm test`. The API's database integration tests run with `DB_TESTS=1 pn
 | `POST /api/leads` | rate-limited | One lead: validate → normalise → dedupe → Kipps sync |
 | `POST /api/leads/upload` | `X-Server-Secret` | `.csv` / `.xlsx`, deduped inside the file and against the DB |
 | `GET /api/leads`, `GET /api/leads/:id` | `X-Server-Secret` | List with filters; detail with enquiries and event trace |
+| `GET /api/files` | `X-Server-Secret` | Stored files (uploads), newest first, with import stats |
+| `GET /api/files/:id/download` | `X-Server-Secret` | 5-minute signed Cloudinary link to the original file |
 
 Leads without WhatsApp opt-in, and junk leads, are stored but never sent to Kipps.
+
+## File storage: Cloudinary
+
+Every file Chhaano keeps goes to Cloudinary (`apps/api/src/lib/storage.ts`), under `chhaano/<area>/<date>/`. Each uploaded Excel/CSV is saved as a **private** raw file and recorded in the `StoredFile` table, together with its import stats. Lead sheets hold phone numbers, so nothing gets a permanent public URL: `GET /api/files/:id/download` hands out a link that expires in 5 minutes. If Cloudinary is down or not configured, the import still runs and the row keeps `storageError`. Set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET` in `apps/api/.env`.
 
 ## Accounts: signup and login
 

@@ -16,6 +16,11 @@ const schema = z.object({
   KIPPS_TRIAGE_WEBHOOK_URL: optional,
   KIPPS_WHATSAPP_AGENT_ID: optional,
   KIPPS_VOICEBOT_ID: optional,
+  /** File storage. Every stored file goes to Cloudinary. */
+  CLOUDINARY_CLOUD_NAME: optional,
+  CLOUDINARY_API_KEY: optional,
+  CLOUDINARY_API_SECRET: optional,
+  CLOUDINARY_FOLDER: z.string().trim().min(1).default("chhaano"),
   HOOK_SECRET: optional,
   /** Shared with the Next.js server only. Browsers never see it. */
   SERVER_SECRET: optional,

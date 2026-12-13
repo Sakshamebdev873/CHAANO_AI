@@ -7,6 +7,7 @@ import type { Prisma } from "../generated/prisma/client.js";
 import { mapLimit } from "../lib/mapLimit.js";
 import { prisma } from "../lib/prisma.js";
 import { requireServer } from "../middleware/auth.js";
+import { storeFile } from "../services/fileService.js";
 import { enqueueKippsSync, syncLeadToKipps } from "../services/kippsSync.js";
 import { type LeadGroup, upsertLeadGroup } from "../services/leadService.js";
 import { isTruthy, parseLeadFile } from "../services/upload.js";
@@ -58,6 +59,9 @@ leadsRouter.post("/api/leads/upload", requireServer, upload.single("file"), asyn
     return;
   }
   const fields = uploadFieldsSchema.parse(req.body ?? {});
+  // Keep the original file in Cloudinary (private). Runs alongside the import; never blocks it.
+  const stored = storeFile(req.file.buffer, { purpose: "lead_upload", fileName: req.file.originalname, mimeType: req.file.mimetype });
+  stored.catch(() => undefined); // a parse error below must not leave this promise unhandled
   const { kind, rows } = await parseLeadFile(req.file.buffer, req.file.originalname);
   const fileConsent = isTruthy(fields.consent);
 
@@ -95,16 +99,25 @@ leadsRouter.post("/api/leads/upload", requireServer, upload.single("file"), asyn
   const toSync = results.filter((r) => r.lead.stage !== "JUNK" && r.lead.consentAt).map((r) => r.lead.id);
   enqueueKippsSync(toSync);
 
-  res.json({
-    file: req.file.originalname,
+  const stats = {
     rows: rows.length,
-    rejected,
+    rejected: rejected.length,
     uniquePhones: groups.size,
     duplicatesInFile: rows.length - rejected.length - groups.size,
     created: results.filter((r) => r.created).length,
     merged: results.filter((r) => !r.created).length,
     junk: results.filter((r) => r.lead.stage === "JUNK").length,
     kippsQueued: toSync.length,
+  };
+  const file = await stored;
+  await prisma.storedFile.update({ where: { id: file.id }, data: { meta: { kind, ...stats } } });
+
+  res.json({
+    file: req.file.originalname,
+    fileId: file.id,
+    fileStored: Boolean(file.storageKey),
+    ...stats,
+    rejected,
   });
 });
 

@@ -134,6 +134,23 @@ model Event {
   @@index([type, createdAt])
 }
 
+/// A file kept in Cloudinary (lead uploads now; images and documents later).
+model StoredFile {
+  id           String   @id @default(cuid())
+  purpose      String // lead_upload, image, document
+  fileName     String // as the user named it
+  mimeType     String?
+  bytes        Int
+  storageKey   String? // Cloudinary public_id; null when the upload to Cloudinary failed
+  resourceType String? // raw, image, video
+  format       String?
+  storageError String?
+  meta         Json? // e.g. upload stats: rows, created, merged, junk
+  createdAt    DateTime @default(now())
+
+  @@index([purpose, createdAt])
+}
+
 /// A login. Everyone shares one team workspace (one broker's leads) for now.
 model User {
   id           String   @id @default(cuid())
