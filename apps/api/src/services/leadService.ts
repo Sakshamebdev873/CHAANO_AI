@@ -1,4 +1,5 @@
-import type { JunkReason, KippsContactPayload, LeadParsed } from "@chhaano/shared";
+import { KIPPS_CONTACT_TAG, parseBudgetInr, toKippsSource } from "@chhaano/shared";
+import type { JunkReason, KippsContactBody, KippsContactPayload, KippsCustomFields, LeadParsed } from "@chhaano/shared";
 import { Prisma } from "../generated/prisma/client.js";
 import type { Lead } from "../generated/prisma/client.js";
 import { prisma } from "../lib/prisma.js";
@@ -119,4 +120,30 @@ export function toKippsPayload(lead: Lead): KippsContactPayload {
   if (lead.consentSource) payload.consent_source = lead.consentSource;
   if (lead.junkReason) payload.junk_reason = lead.junkReason;
   return payload;
+}
+
+/** The lead as a Kipps Contact (Contacts REST API). Keys match `KIPPS_CUSTOM_FIELDS`. */
+export function toKippsContact(lead: Lead): KippsContactBody {
+  const fields: KippsCustomFields = {
+    enquiry_count: lead.enquiryCount,
+    stage: lead.stage.toLowerCase(),
+    lead_sources: lead.sources.join(","),
+  };
+  const budget = parseBudgetInr(lead.budget);
+  if (budget !== undefined) fields.budget = budget;
+  if (lead.bhk) fields.bhk = lead.bhk;
+  if (lead.location) fields.locality = lead.location;
+  if (lead.project) fields.project = lead.project;
+  if (lead.leadScore !== null) fields.lead_score = lead.leadScore;
+  if (lead.tier) fields.tier = lead.tier.charAt(0) + lead.tier.slice(1).toLowerCase();
+  if (lead.visitSlot) fields.visit_slot = lead.visitSlot.toISOString();
+
+  const body: KippsContactBody = {
+    phone_number: lead.phone,
+    source: toKippsSource(lead.sources[0]),
+    tags: [KIPPS_CONTACT_TAG],
+    custom_fields: fields,
+  };
+  if (lead.firstName) body.first_name = lead.firstName;
+  return body;
 }

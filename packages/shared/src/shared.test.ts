@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { junkPrecheck, leadInputSchema, normalizePhone } from "./index";
+import { junkPrecheck, leadInputSchema, normalizePhone, parseBudgetInr, toKippsSource } from "./index";
 
 describe("normalizePhone", () => {
   it.each([
@@ -57,5 +57,35 @@ describe("leadInputSchema", () => {
 describe("junkPrecheck fake runs", () => {
   it("flags 9876543210", () => {
     expect(junkPrecheck({ phone: "9876543210" })).toMatchObject({ isJunk: true, reason: "fake_number" });
+  });
+});
+
+describe("parseBudgetInr", () => {
+  it.each([
+    ["80L", 8_000_000],
+    ["80 lakh", 8_000_000],
+    ["1.2 Cr", 12_000_000],
+    ["₹75,00,000", 7_500_000],
+    ["60-80L", 8_000_000],
+    ["80 lakh – 1 crore", 10_000_000],
+    ["Rs. 95 lakhs", 9_500_000],
+  ])("%s -> %d", (raw, expected) => {
+    expect(parseBudgetInr(raw)).toBe(expected);
+  });
+
+  it("returns undefined when there is no number", () => {
+    expect(parseBudgetInr("flexible")).toBeUndefined();
+    expect(parseBudgetInr("")).toBeUndefined();
+    expect(parseBudgetInr(undefined)).toBeUndefined();
+  });
+});
+
+describe("toKippsSource", () => {
+  it("maps lead sources onto the Kipps enum", () => {
+    expect(toKippsSource("csv")).toBe("CSV");
+    expect(toKippsSource("excel")).toBe("CSV");
+    expect(toKippsSource("meta")).toBe("META_ADS");
+    expect(toKippsSource("99acres")).toBe("MANUAL");
+    expect(toKippsSource(undefined)).toBe("MANUAL");
   });
 });

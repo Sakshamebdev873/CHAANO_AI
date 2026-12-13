@@ -12,7 +12,7 @@ const schema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   WEB_ORIGIN: z.string().default("http://localhost:3000"),
   KIPPS_API_KEY: optional,
-  KIPPS_BASE_URL: z.string().url().default("https://api.kipps.ai"),
+  KIPPS_BASE_URL: z.string().url().default("https://backend.kipps.ai"),
   KIPPS_TRIAGE_WEBHOOK_URL: optional,
   KIPPS_WHATSAPP_AGENT_ID: optional,
   KIPPS_VOICEBOT_ID: optional,

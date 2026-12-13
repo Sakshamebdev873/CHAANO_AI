@@ -1,45 +1,108 @@
+import type { Lead } from "../generated/prisma/client.js";
 import { KippsError, kipps } from "../lib/kipps.js";
 import { logger } from "../lib/logger.js";
 import { mapLimit } from "../lib/mapLimit.js";
 import { prisma } from "../lib/prisma.js";
-import { toKippsPayload } from "./leadService.js";
+import { toKippsContact, toKippsPayload } from "./leadService.js";
 
 export type SyncOutcome = "synced" | "skipped:junk" | "skipped:no_consent" | "skipped:not_configured" | "skipped:missing" | "failed";
 
+/** Uploads at least this big go to Kipps in one bulk_upload_text call instead of one upsert each. */
+const BULK_MIN = 5;
+
+const errorDetail = (err: unknown) =>
+  err instanceof KippsError ? { message: err.message, status: err.status ?? null } : { message: String(err) };
+
+function skipReason(lead: Lead): SyncOutcome | undefined {
+  if (lead.stage === "JUNK" || lead.stage === "OPTOUT") return "skipped:junk";
+  if (!lead.consentAt) return "skipped:no_consent";
+  if (!kipps.isConfigured()) return "skipped:not_configured";
+  return undefined;
+}
+
 /**
- * Push one lead to the Kipps "Triage" workflow (Contact upsert).
- * Junk and non-consenting leads never reach Kipps: no credits spent, no WhatsApp sent.
+ * Push one lead to Kipps. Junk and non-consenting leads never reach Kipps: no credits spent, no WhatsApp sent.
+ *  1. Contact upsert through the Contacts REST API (skipped when a bulk upload already did it).
+ *  2. If the Triage workflow webhook is set, push the lead there too. That starts qualification,
+ *     and it is the backup route for the contact when step 1 fails.
  */
-export async function syncLeadToKipps(leadId: string): Promise<SyncOutcome> {
+export async function syncLeadToKipps(leadId: string, opts: { contactDone?: boolean } = {}): Promise<SyncOutcome> {
   const lead = await prisma.lead.findUnique({ where: { id: leadId } });
   if (!lead) return "skipped:missing";
 
-  let outcome: SyncOutcome;
-  if (lead.stage === "JUNK" || lead.stage === "OPTOUT") outcome = "skipped:junk";
-  else if (!lead.consentAt) outcome = "skipped:no_consent";
-  else if (!kipps.isTriageConfigured()) outcome = "skipped:not_configured";
-  else {
-    const payload = toKippsPayload(lead);
+  const skip = skipReason(lead);
+  if (skip) {
+    await prisma.event.create({ data: { leadId: lead.id, type: "kipps.skipped", payload: { reason: skip.replace("skipped:", "") } } });
+    return skip;
+  }
+
+  let synced = Boolean(opts.contactDone);
+
+  if (!opts.contactDone) {
+    const body = toKippsContact(lead);
     try {
-      const response = await kipps.upsertContact(payload);
-      await prisma.lead.update({ where: { id: lead.id }, data: { kippsSyncedAt: new Date() } });
-      await prisma.event.create({ data: { leadId: lead.id, type: "kipps.upsert", payload: { request: { ...payload }, response: (response ?? null) as never } } });
-      return "synced";
+      const result = await kipps.upsertContact(body);
+      await prisma.event.create({ data: { leadId: lead.id, type: "kipps.upsert", payload: { request: { ...body }, result: { ...result } } } });
+      synced = true;
     } catch (err) {
-      const detail = err instanceof KippsError ? { message: err.message, status: err.status ?? null } : { message: String(err) };
-      logger.error({ leadId, ...detail }, "kipps upsert failed");
-      await prisma.event.create({ data: { leadId: lead.id, type: "kipps.upsert.failed", payload: detail } });
-      return "failed";
+      logger.error({ leadId, ...errorDetail(err) }, "kipps contact upsert failed");
+      await prisma.event.create({ data: { leadId: lead.id, type: "kipps.upsert.failed", payload: errorDetail(err) } });
     }
   }
 
-  await prisma.event.create({ data: { leadId: lead.id, type: "kipps.skipped", payload: { reason: outcome.replace("skipped:", "") } } });
-  return outcome;
+  if (kipps.isTriageConfigured()) {
+    const payload = toKippsPayload(lead);
+    try {
+      const response = await kipps.triggerWorkflow(payload);
+      await prisma.event.create({ data: { leadId: lead.id, type: "kipps.workflow", payload: { request: { ...payload }, response: (response ?? null) as never } } });
+      synced = true;
+    } catch (err) {
+      logger.error({ leadId, ...errorDetail(err) }, "kipps workflow trigger failed");
+      await prisma.event.create({ data: { leadId: lead.id, type: "kipps.workflow.failed", payload: errorDetail(err) } });
+    }
+  }
+
+  if (!synced) return "failed";
+  await prisma.lead.update({ where: { id: lead.id }, data: { kippsSyncedAt: new Date() } });
+  return "synced";
 }
 
-/** Background sync for uploads, so the HTTP response does not wait on 500 webhook calls. */
+/**
+ * Upsert a batch of contacts in one bulk call. Returns the ids Kipps took without errors.
+ * If any row fails, Kipps does not say which, so the caller retries all of them one by one.
+ */
+async function bulkUpsert(leadIds: string[]): Promise<Set<string>> {
+  const leads = (await prisma.lead.findMany({ where: { id: { in: leadIds } } })).filter((l) => !skipReason(l));
+  if (leads.length < BULK_MIN) return new Set();
+
+  try {
+    const result = await kipps.bulkUpsertContacts(leads.map(toKippsContact));
+    logger.info({ ...result, errors: result.errors.length }, "kipps bulk upsert");
+    if (result.failed > 0) {
+      logger.warn({ failed: result.failed, errors: result.errors.slice(0, 5) }, "kipps bulk upsert had failures, retrying one by one");
+      return new Set();
+    }
+    await prisma.event.createMany({
+      data: leads.map((l) => ({ leadId: l.id, type: "kipps.upsert", payload: { via: "bulk", created: result.created, updated: result.updated } })),
+    });
+    return new Set(leads.map((l) => l.id));
+  } catch (err) {
+    logger.error(errorDetail(err), "kipps bulk upsert failed, retrying one by one");
+    return new Set();
+  }
+}
+
+/** Background sync for uploads, so the HTTP response does not wait on Kipps. */
 export function enqueueKippsSync(leadIds: string[]): void {
   if (leadIds.length === 0) return;
-  void mapLimit(leadIds, 3, (id) => syncLeadToKipps(id).catch((err) => logger.error({ err, id }, "sync crashed")))
-    .then((outcomes) => logger.info({ total: outcomes.length }, "kipps batch sync done"));
+  void (async () => {
+    const done = kipps.isConfigured() && leadIds.length >= BULK_MIN ? await bulkUpsert(leadIds) : new Set<string>();
+    const outcomes = await mapLimit(leadIds, 3, (id) =>
+      syncLeadToKipps(id, { contactDone: done.has(id) }).catch((err) => {
+        logger.error({ err, id }, "sync crashed");
+        return "failed" as const;
+      }),
+    );
+    logger.info({ total: outcomes.length, bulk: done.size }, "kipps batch sync done");
+  })().catch((err) => logger.error({ err }, "kipps batch sync crashed"));
 }

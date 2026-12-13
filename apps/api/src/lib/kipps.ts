@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { KippsContactPayload } from "@chhaano/shared";
+import type { KippsContactBody, KippsContactPayload } from "@chhaano/shared";
 import { env } from "../env.js";
 import { logger } from "./logger.js";
 
@@ -70,15 +70,150 @@ async function request<T>(url: string, init: { method?: string; body?: unknown }
 
 const api = (path: string) => new URL(path, env.KIPPS_BASE_URL).toString();
 
+const CONTACTS = "/api/v1/contacts/contacts/";
+/** bulk_upload_text takes at most 100,000 chars; stay under it. */
+const BULK_MAX_CHARS = 90_000;
+
+export interface KippsOrganization {
+  id: string;
+  name: string;
+  available_credits: string;
+  plan_name?: string;
+  whatsapp_integration_allowed?: boolean;
+  timezone?: string;
+}
+
+export interface KippsContact {
+  id: string;
+  phone_number: string;
+  first_name?: string | null;
+  custom_fields?: Record<string, unknown>;
+}
+
+export interface BulkUpsertResult {
+  total_rows: number;
+  created: number;
+  updated: number;
+  failed: number;
+  errors: Record<string, unknown>[];
+}
+
+export type UpsertResult = { action: "created" | "updated"; contactId?: string };
+
+const digits = (phone: string) => phone.replace(/\D/g, "");
+
+/** Kipps may store a number with or without the +91, so compare digits, then the last 10. */
+export function samePhone(a: string, b: string): boolean {
+  const da = digits(a);
+  const db = digits(b);
+  if (da === db) return true;
+  return da.length >= 10 && db.length >= 10 && da.slice(-10) === db.slice(-10);
+}
+
+async function findContactByPhone(phone: string): Promise<KippsContact | undefined> {
+  const url = new URL(api(CONTACTS));
+  url.searchParams.set("search", digits(phone).slice(-10));
+  url.searchParams.set("page_size", "20");
+  const page = await request<{ results: KippsContact[] }>(url.toString());
+  return page.results.find((c) => samePhone(c.phone_number, phone));
+}
+
+async function patchContact(id: string, body: KippsContactBody): Promise<UpsertResult> {
+  // Keep the contact's original source; only refresh name, tags and fields.
+  const { phone_number: _phone, source: _source, ...patch } = body;
+  await request<unknown>(api(`${CONTACTS}${id}/`), { method: "PATCH", body: patch });
+  return { action: "updated", contactId: id };
+}
+
+function csvCell(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  const text = String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/**
+ * CSV texts for bulk_upload_text, each under the endpoint's size cap. Columns:
+ * phone_number, first_name, tags (";"-separated), then one per custom field.
+ */
+export function toContactsCsvChunks(rows: readonly KippsContactBody[], maxChars = BULK_MAX_CHARS): string[] {
+  const fieldNames = [...new Set(rows.flatMap((r) => Object.keys(r.custom_fields)))];
+  const header = ["phone_number", "first_name", "tags", ...fieldNames].join(",");
+  const lines = rows.map((r) =>
+    [
+      r.phone_number,
+      r.first_name,
+      (r.tags ?? []).join(";"),
+      ...fieldNames.map((f) => r.custom_fields[f as keyof typeof r.custom_fields]),
+    ]
+      .map(csvCell)
+      .join(","),
+  );
+
+  const chunks: string[] = [];
+  let current: string[] = [];
+  let size = header.length;
+  for (const line of lines) {
+    if (current.length > 0 && size + 1 + line.length > maxChars) {
+      chunks.push([header, ...current].join("\n"));
+      current = [];
+      size = header.length;
+    }
+    current.push(line);
+    size += 1 + line.length;
+  }
+  if (current.length > 0) chunks.push([header, ...current].join("\n"));
+  return chunks;
+}
+
 export const kipps = {
   isConfigured: () => Boolean(env.KIPPS_API_KEY),
   isTriageConfigured: () => Boolean(env.KIPPS_API_KEY && env.KIPPS_TRIAGE_WEBHOOK_URL),
 
-  /** Free check: returns {"message": "Credentials are valid."} for a good key. */
-  credentialTest: () => request<{ message: string }>(api("/tenant/credential-test/")),
+  /** Free check: a good key lists the org, with its credits and plan. */
+  credentialTest: () => request<KippsOrganization[]>(api("/tenant/organizations/")),
 
-  /** Upsert a Contact via the "Triage" workflow's API/Webhook trigger (matches on phone). */
-  upsertContact: (payload: KippsContactPayload) => {
+  /**
+   * Create or update one Contact through the Contacts REST API (no workflow, no WhatsApp).
+   * Search by phone, then PATCH the match or POST a new one. If the POST loses a race
+   * with another create (400), search once more and PATCH.
+   */
+  upsertContact: async (body: KippsContactBody): Promise<UpsertResult> => {
+    const existing = await findContactByPhone(body.phone_number);
+    if (existing) return patchContact(existing.id, body);
+    try {
+      await request<unknown>(api(CONTACTS), { method: "POST", body });
+      return { action: "created" };
+    } catch (err) {
+      if (!(err instanceof KippsError) || err.status !== 400) throw err;
+      const now = await findContactByPhone(body.phone_number);
+      if (!now) throw err;
+      return patchContact(now.id, body);
+    }
+  },
+
+  /** Upsert many contacts in as few calls as possible. Kipps matches on phone_number. */
+  bulkUpsertContacts: async (rows: readonly KippsContactBody[]): Promise<BulkUpsertResult> => {
+    const total: BulkUpsertResult = { total_rows: 0, created: 0, updated: 0, failed: 0, errors: [] };
+    for (const csv_text of toContactsCsvChunks(rows)) {
+      const r = await request<BulkUpsertResult>(api(`${CONTACTS}bulk_upload_text/`), {
+        method: "POST",
+        body: { csv_text },
+      });
+      total.total_rows += r.total_rows;
+      total.created += r.created;
+      total.updated += r.updated;
+      total.failed += r.failed;
+      total.errors.push(...r.errors);
+    }
+    return total;
+  },
+
+  /**
+   * Push a lead into the "Triage" workflow's API/Webhook trigger. This starts the
+   * WhatsApp qualification once that workflow exists, and is the backup route
+   * for the contact when the REST upsert fails.
+   */
+  triggerWorkflow: (payload: KippsContactPayload) => {
     if (!env.KIPPS_TRIAGE_WEBHOOK_URL) throw new KippsError("KIPPS_TRIAGE_WEBHOOK_URL is not set");
     return request<unknown>(env.KIPPS_TRIAGE_WEBHOOK_URL, { method: "POST", body: payload });
   },

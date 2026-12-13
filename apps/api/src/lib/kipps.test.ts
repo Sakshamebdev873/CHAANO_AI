@@ -1,0 +1,124 @@
+// Kipps client against a mocked fetch: no network, no credits.
+import type { KippsContactBody } from "@chhaano/shared";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+process.env.KIPPS_API_KEY = "test-key";
+process.env.KIPPS_BASE_URL = "https://backend.kipps.ai";
+process.env.DATABASE_URL ??= "postgresql://unused@localhost/unused";
+
+let mod: typeof import("./kipps.js");
+beforeAll(async () => {
+  mod = await import("./kipps.js");
+});
+
+type Call = { method: string; url: string; body: unknown };
+const calls: Call[] = [];
+
+/** Queue of responses, served in order. */
+function mockFetch(...responses: Array<{ status?: number; json: unknown }>) {
+  const queue = [...responses];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url, body: init.body ? JSON.parse(String(init.body)) : undefined });
+      const next = queue.shift();
+      if (!next) throw new Error(`unexpected fetch ${init.method} ${url}`);
+      return new Response(JSON.stringify(next.json), { status: next.status ?? 200 });
+    }),
+  );
+}
+
+afterEach(() => {
+  calls.length = 0;
+  vi.unstubAllGlobals();
+});
+
+const body: KippsContactBody = {
+  phone_number: "+919812345678",
+  first_name: "Rahul",
+  source: "MANUAL",
+  tags: ["chhaano"],
+  custom_fields: { enquiry_count: 2, stage: "new", budget: 8_000_000 },
+};
+
+describe("samePhone", () => {
+  it("matches with or without country code", () => {
+    expect(mod.samePhone("+919812345678", "919812345678")).toBe(true);
+    expect(mod.samePhone("+919812345678", "9812345678")).toBe(true);
+    expect(mod.samePhone("+919812345678", "+919812345679")).toBe(false);
+  });
+});
+
+describe("credentialTest", () => {
+  it("calls /tenant/organizations/ with the Api-Key header", async () => {
+    mockFetch({ json: [{ id: "o1", name: "Org", available_credits: "1000" }] });
+    const orgs = await mod.kipps.credentialTest();
+    expect(orgs[0]?.available_credits).toBe("1000");
+    expect(calls[0]?.url).toBe("https://backend.kipps.ai/tenant/organizations/");
+    const init = vi.mocked(fetch).mock.calls[0]?.[1] as RequestInit;
+    expect((init.headers as Record<string, string>).Authorization).toBe("Api-Key test-key");
+  });
+});
+
+describe("upsertContact", () => {
+  it("POSTs a new contact when search finds no exact phone match", async () => {
+    mockFetch({ json: { results: [{ id: "c9", phone_number: "+919812345670" }] } }, { status: 201, json: {} });
+    await expect(mod.kipps.upsertContact(body)).resolves.toEqual({ action: "created" });
+    expect(calls[0]?.url).toContain("/api/v1/contacts/contacts/?search=9812345678");
+    expect(calls[1]).toMatchObject({ method: "POST", url: "https://backend.kipps.ai/api/v1/contacts/contacts/", body });
+  });
+
+  it("PATCHes the match without touching phone or source", async () => {
+    mockFetch({ json: { results: [{ id: "c1", phone_number: "919812345678" }] } }, { json: {} });
+    await expect(mod.kipps.upsertContact(body)).resolves.toEqual({ action: "updated", contactId: "c1" });
+    expect(calls[1]?.method).toBe("PATCH");
+    expect(calls[1]?.url).toBe("https://backend.kipps.ai/api/v1/contacts/contacts/c1/");
+    expect(calls[1]?.body).toEqual({ first_name: "Rahul", tags: ["chhaano"], custom_fields: body.custom_fields });
+  });
+
+  it("falls back to PATCH when the POST loses a create race (400)", async () => {
+    mockFetch(
+      { json: { results: [] } },
+      { status: 400, json: { phone_number: ["already exists"] } },
+      { json: { results: [{ id: "c2", phone_number: "+919812345678" }] } },
+      { json: {} },
+    );
+    await expect(mod.kipps.upsertContact(body)).resolves.toEqual({ action: "updated", contactId: "c2" });
+    expect(calls.map((c) => c.method)).toEqual(["GET", "POST", "GET", "PATCH"]);
+  });
+
+  it("throws a KippsError on a 401", async () => {
+    mockFetch({ status: 401, json: { detail: "bad key" } });
+    await expect(mod.kipps.upsertContact(body)).rejects.toMatchObject({ name: "KippsError", status: 401 });
+  });
+});
+
+describe("bulk upsert", () => {
+  it("writes a CSV with a column per custom field, quoting where needed", () => {
+    const [csv] = mod.toContactsCsvChunks([body, { phone_number: "+919800000001", first_name: 'A "B", C', custom_fields: { bhk: "3" } }]);
+    expect(csv?.split("\n")).toEqual([
+      "phone_number,first_name,tags,enquiry_count,stage,budget,bhk",
+      "+919812345678,Rahul,chhaano,2,new,8000000,",
+      '+919800000001,"A ""B"", C",,,,,3',
+    ]);
+  });
+
+  it("splits into chunks under the size cap, each with the header", () => {
+    const rows = Array.from({ length: 50 }, (_, i) => ({ ...body, phone_number: `+9198000000${String(i).padStart(2, "0")}` }));
+    const chunks = mod.toContactsCsvChunks(rows, 400);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) {
+      expect(c.length).toBeLessThanOrEqual(400);
+      expect(c.startsWith("phone_number,")).toBe(true);
+    }
+    expect(chunks.reduce((n, c) => n + c.split("\n").length - 1, 0)).toBe(50);
+  });
+
+  it("sums results across chunks", async () => {
+    mockFetch({ json: { total_rows: 1, created: 1, updated: 0, failed: 0, errors: [] } });
+    const r = await mod.kipps.bulkUpsertContacts([body]);
+    expect(r).toEqual({ total_rows: 1, created: 1, updated: 0, failed: 0, errors: [] });
+    expect(calls[0]?.url).toBe("https://backend.kipps.ai/api/v1/contacts/contacts/bulk_upload_text/");
+    expect(calls[0]?.body).toHaveProperty("csv_text");
+  });
+});
