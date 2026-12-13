@@ -390,59 +390,74 @@ form.addEventListener('submit', e => {
   $('#msg').textContent = /.+@.+\..+/.test($('#em').value.trim()) ? 'Thanks. This is a design preview, so nothing was sent.' : 'Enter a work email to continue.';
 });
 
-/* ---------- background: halftone field ---------- */
+/* ---------- background: fractal glass ---------- */
+// A soft light scene (a sweeping band plus two drifting glows) is painted small on an offscreen canvas, then drawn
+// through vertical "ribs": each rib shows its own slice of the scene, magnified and nudged sideways, with a shading
+// strip on top. Dark sections get white light, light sections a faint grey version.
 const bg = $('#bg'), bx = bg.getContext('2d');
+const sc = document.createElement('canvas'), sx = sc.getContext('2d');
+const rib = document.createElement('canvas'), rx = rib.getContext('2d');
 root.classList.add('cv');
-const TONE = { dark: { fg: [245, 245, 245], a: 0.15 }, light: { fg: [10, 10, 10], a: 0.09 } };
+const TONE = { dark: { fg: [255, 255, 255], a: 1, shade: 1 }, light: { fg: [10, 10, 10], a: 0.22, shade: 0.3 } };
 const secs = $$('main > section, footer').map(s => ({ el: s, bg: hex(getComputedStyle(s).getPropertyValue('--sb')), t: TONE[s.dataset.tone] }));
-let W = 0, H = 0, DPR = 1, G = 22, gCols = 0, gRows = 0, waves = [], lastSec = -1, ph = 0;
+const SS = 0.25, MAG = 1.35, SHIFT = [0, 9, -6, 4, -9];
+let W = 0, H = 0, DPR = 1, RW = 26, ribPat = null, ph = 0;
 const ptr = { x: -9999, y: -9999, on: 0, sx: -9999, sy: -9999, k: 0 };
 addEventListener('pointermove', e => { if (e.pointerType === 'mouse') { ptr.x = e.clientX; ptr.y = e.clientY; if (!ptr.on) { ptr.sx = ptr.x; ptr.sy = ptr.y; } ptr.on = 1; } }, { passive: true });
 root.addEventListener('pointerleave', () => { ptr.on = 0; });
 function bgSize() {
   DPR = Math.min(1.5, devicePixelRatio || 1); W = innerWidth; H = innerHeight;
   bg.width = Math.round(W * DPR); bg.height = Math.round(H * DPR);
-  G = W < 700 ? 18 : 22;
-  gCols = Math.ceil(W / G) + 2; gRows = Math.ceil(H / G) + 2;
+  sc.width = Math.max(1, Math.ceil(W * SS)); sc.height = Math.max(1, Math.ceil(H * SS));
+  RW = W < 700 ? 20 : 26;
+  rib.width = RW; rib.height = 1;
+  const g = rx.createLinearGradient(0, 0, RW, 0);
+  g.addColorStop(0, 'rgba(0,0,0,.5)'); g.addColorStop(0.38, 'rgba(0,0,0,0)'); g.addColorStop(0.78, 'rgba(255,255,255,.07)');
+  g.addColorStop(0.95, 'rgba(255,255,255,.2)'); g.addColorStop(1, 'rgba(0,0,0,.35)');
+  rx.clearRect(0, 0, RW, 1); rx.fillStyle = g; rx.fillRect(0, 0, RW, 1);
+  ribPat = bx.createPattern(rib, 'repeat');
+}
+function glow(x, y, r, c, a) {
+  const g = sx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(${c},${a})`); g.addColorStop(1, `rgba(${c},0)`);
+  sx.fillStyle = g; sx.fillRect(x - r, y - r, r * 2, r * 2);
+}
+function scene(t, fg, amt, ys) {
+  const w = sc.width, h = sc.height, c = fg.join(','), m = Math.max(w, h);
+  sx.setTransform(1, 0, 0, 1, 0, 0); sx.clearRect(0, 0, w, h);
+  sx.save();
+  sx.translate(w * (0.5 + 0.2 * Math.sin(t * 0.21)), h * (0.5 + 0.18 * Math.sin(t * 0.17 + 1)) - ys * SS * 0.12);
+  sx.rotate(-0.55 + 0.2 * Math.sin(t * 0.13));
+  const bh = h * 0.42, g = sx.createLinearGradient(0, -bh / 2, 0, bh / 2);
+  g.addColorStop(0, `rgba(${c},0)`); g.addColorStop(0.3, `rgba(${c},${0.2 * amt})`); g.addColorStop(0.5, `rgba(${c},${0.65 * amt})`);
+  g.addColorStop(0.7, `rgba(${c},${0.2 * amt})`); g.addColorStop(1, `rgba(${c},0)`);
+  sx.fillStyle = g; sx.fillRect(-w * 1.5, -bh / 2, w * 3, bh);
+  sx.restore();
+  glow(w * (0.78 + 0.12 * Math.sin(t * 0.19)), h * (0.75 + 0.15 * Math.cos(t * 0.23)), m * 0.35, c, 0.38 * amt);
+  glow(w * (0.15 + 0.15 * Math.sin(t * 0.27 + 2)), h * (0.15 + 0.12 * Math.cos(t * 0.31)), m * 0.28, c, 0.22 * amt);
+  if (ptr.k > 0.01) glow(ptr.sx * SS, ptr.sy * SS, m * 0.12, c, 0.45 * ptr.k * amt);
 }
 function bgFrame(dt, T, vel) {
-  const mid = H * 0.5;
   const rects = secs.map(s => s.el.getBoundingClientRect());
-  let i = secs.length - 1;
-  for (let k = 0; k < secs.length; k++) if (rects[k].bottom > mid) { i = k; break; }
-  if (i !== lastSec) { if (lastSec >= 0 && !reduce) waves.push({ r: 0, a: 1 }); lastSec = i; }
-  if (!reduce) ph += dt * (1 + Math.min(5, Math.abs(vel) / 350));
+  if (!reduce) ph += dt * (1 + Math.min(4, Math.abs(vel) / 400));
   ptr.k += ((ptr.on ? 1 : 0) - ptr.k) * Math.min(1, dt * 5);
   ptr.sx += (ptr.x - ptr.sx) * Math.min(1, dt * 9); ptr.sy += (ptr.y - ptr.sy) * Math.min(1, dt * 9);
-  for (let k = waves.length - 1; k >= 0; k--) { const w = waves[k]; w.r += dt * Math.max(W, H) * 0.8; w.a -= dt * 0.65; if (w.a <= 0) waves.splice(k, 1); }
   bx.setTransform(DPR, 0, 0, DPR, 0, 0);
   bx.clearRect(0, 0, W, H);
-  const ys = scrollY * 0.35, off = ys % G, cx0 = W / 2, cy0 = H / 2, t = ph, minR = G * 0.07;
+  bx.imageSmoothingEnabled = true; bx.imageSmoothingQuality = 'high';
+  const sw = (RW * SS) / MAG, n = Math.ceil(W / RW) + 1;
   for (let k = 0; k < secs.length; k++) {
     const R = rects[k];
     if (R.bottom <= 0 || R.top >= H) continue;
     const top = Math.max(0, R.top), bot = Math.min(H, R.bottom), S = secs[k];
     bx.fillStyle = rgba(S.bg, 1); bx.fillRect(0, top, W, bot - top);
     bx.save(); bx.beginPath(); bx.rect(0, top, W, bot - top); bx.clip();
-    bx.fillStyle = rgba(S.t.fg, S.t.a);
-    bx.beginPath();
-    const r0 = Math.floor((top + off) / G) - 1, r1 = Math.ceil((bot + off) / G) + 1;
-    for (let r = r0; r <= r1; r++) {
-      const y = r * G - off, yw = y + ys, odd = (Math.round(yw / G) & 1) ? G / 2 : 0;
-      for (let c = -1; c < gCols; c++) {
-        const x = c * G + odd;
-        let v = Math.sin(x * 0.0058 + t * 0.45) + Math.sin(yw * 0.0074 - t * 0.33) + Math.sin((x - yw) * 0.0041 + t * 0.26)
-          + 0.9 * Math.sin(Math.hypot(x - W * 0.72, (yw % 2400) - H * 0.35) * 0.0085 - t * 0.8);
-        v = clamp((v + 3.9) / 7.8);
-        v = v * v * v * 1.6;
-        if (ptr.k > 0.01) { const dx = x - ptr.sx, dy = y - ptr.sy; v += ptr.k * 0.85 * Math.exp(-(dx * dx + dy * dy) / 16000); }
-        for (const w of waves) { const d = Math.hypot(x - cx0, y - cy0) - w.r; v += w.a * 0.7 * Math.exp(-(d * d) / 2200); }
-        const rad = Math.min(G * 0.4, v * G * 0.36);
-        if (rad < minR) continue;
-        bx.moveTo(x + rad, y); bx.arc(x, y, rad, 0, 6.283);
-      }
+    scene(ph, S.t.fg, S.t.a * (k === 0 ? 0.9 : 0.5), scrollY);
+    for (let i = 0; i < n; i++) {
+      const src = Math.min(sc.width - sw, Math.max(0, ((i + 0.5) * RW + SHIFT[i % 5]) * SS - sw / 2));
+      bx.drawImage(sc, src, 0, sw, sc.height, i * RW, 0, RW + 0.5, H);
     }
-    bx.fill();
+    bx.globalAlpha = S.t.shade; bx.fillStyle = ribPat; bx.fillRect(0, top, W, bot - top); bx.globalAlpha = 1;
     bx.restore();
   }
   return rects;

@@ -1,6 +1,8 @@
 @import "tailwindcss";
 
-@theme inline {
+/* Colours are real CSS variables (not inline) so a screen can re-theme its subtree:
+   the dashboard swaps them for a dark palette in dashboard/dash.css. */
+@theme {
   --color-ink: #0a0a0a;
   --color-paper: #ffffff;
   --color-soft: #5c5c5c;
@@ -8,6 +10,9 @@
   --color-line: rgba(10, 10, 10, 0.12);
   --color-chip: rgba(10, 10, 10, 0.05);
   --color-stop: #8a2c0d;
+}
+
+@theme inline {
   --font-display: var(--font-instrument-serif), Georgia, serif;
   --font-sans: var(--font-plex-sans), system-ui, sans-serif;
   --font-mono: var(--font-plex-mono), ui-monospace, monospace;

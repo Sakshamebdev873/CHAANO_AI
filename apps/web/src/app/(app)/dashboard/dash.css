@@ -1,0 +1,247 @@
+/* Dashboard: the fractal glass look of the home page and log in.
+   The app's Tailwind colours are CSS variables (globals.css @theme), so swapping them here
+   turns LiveBoard, UploadPanel, TierBadge and the lead page dark without touching them. */
+
+body:has(.dash) {
+  background: #050505;
+}
+/* The light app header is replaced by the dark one in dashboard/layout.tsx. */
+body:has(.dash) > header {
+  display: none;
+}
+
+.dash {
+  --color-ink: #f4f4f4;
+  --color-paper: #0b0b0b;
+  --color-soft: rgba(255, 255, 255, 0.64);
+  --color-faint: rgba(255, 255, 255, 0.42);
+  --color-line: rgba(255, 255, 255, 0.13);
+  --color-chip: rgba(255, 255, 255, 0.06);
+  --color-stop: #ffb4a0;
+  position: relative;
+  isolation: isolate;
+  min-height: 100dvh;
+  background: #050505;
+  color: var(--color-ink);
+  font-family: var(--font-auth-sans), system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.dash .font-display {
+  font-family: var(--font-auth-sans), system-ui, sans-serif;
+  font-weight: 500;
+  letter-spacing: -0.04em;
+}
+.dash .font-mono {
+  font-family: var(--font-auth-mono), ui-monospace, monospace;
+}
+.dash em {
+  font-family: var(--font-auth-serif), Georgia, serif;
+  font-style: italic;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+/* Background: the glass ribs, dimmed so tables stay readable. Fixed, so it stays put while the page scrolls. */
+.dash-bg {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+.dash-bg .fx {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0.6;
+}
+.dash-bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120% 90% at 50% 0%, rgba(5, 5, 5, 0.1) 0%, rgba(5, 5, 5, 0.6) 55%, rgba(5, 5, 5, 0.9) 100%);
+}
+
+.dash-wrap {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 32px;
+  box-sizing: border-box;
+}
+
+/* Header */
+.dash-top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  border-bottom: 1px solid var(--color-line);
+  background: rgba(5, 5, 5, 0.55);
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+}
+.dash-top-in {
+  height: 68px;
+  display: flex;
+  align-items: center;
+  gap: 36px;
+}
+.dash-logo {
+  font-family: var(--font-auth-serif), Georgia, serif;
+  font-style: italic;
+  font-size: 28px;
+  line-height: 1;
+  color: #fff;
+  text-decoration: none;
+}
+.dash-nav {
+  display: flex;
+  gap: 24px;
+  font-size: 14px;
+}
+.dash-nav a {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--color-soft);
+  text-decoration: none;
+  transition: color 0.2s;
+}
+.dash-nav a:hover,
+.dash-nav a.on {
+  color: #fff;
+}
+.dash-nav a.on {
+  text-decoration: underline;
+  text-underline-offset: 8px;
+  text-decoration-color: rgba(255, 255, 255, 0.5);
+}
+.dash-user {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 14px;
+  color: var(--color-soft);
+}
+.dash-ghost {
+  white-space: nowrap;
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.04);
+  color: #fff;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s;
+}
+.dash-ghost:hover {
+  border-color: rgba(255, 255, 255, 0.5);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* Page */
+.dash-main {
+  padding-top: 56px;
+  padding-bottom: 96px;
+  display: grid;
+  gap: 28px;
+}
+/* Grid items default to min-width:auto and would stretch to the wide lead table on phones. */
+.dash-main > * {
+  min-width: 0;
+}
+.dash-kicker {
+  margin: 0;
+  font: 12px/1 var(--font-auth-mono), ui-monospace, monospace;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-soft);
+}
+.dash-h1 {
+  margin: 14px 0 0;
+  font-weight: 500;
+  letter-spacing: -0.045em;
+  font-size: clamp(44px, 6vw, 72px);
+  line-height: 1;
+}
+.dash-h2 {
+  margin: 0;
+  font-weight: 500;
+  letter-spacing: -0.04em;
+  font-size: clamp(30px, 3.4vw, 40px);
+  line-height: 1.1;
+}
+.dash-lede {
+  margin: 12px 0 0;
+  max-width: 60ch;
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--color-soft);
+}
+
+/* Glass panel */
+.dash-panel {
+  position: relative;
+  border-radius: 28px;
+  padding: 36px;
+  background: linear-gradient(180deg, rgba(20, 20, 20, 0.62), rgba(12, 12, 12, 0.5));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(20px) saturate(1.3);
+  -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 30px 80px -30px rgba(0, 0, 0, 0.8);
+}
+
+.dash-in {
+  animation: dash-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--d, 0ms);
+}
+@keyframes dash-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (max-width: 700px) {
+  .dash-wrap {
+    padding: 0 18px;
+  }
+  .dash-top-in {
+    gap: 14px;
+  }
+  .dash-logo {
+    font-size: 24px;
+  }
+  .dash-nav {
+    gap: 14px;
+    font-size: 13px;
+  }
+  .dash-ghost {
+    padding: 0 14px;
+  }
+  .dash-user .dash-who {
+    display: none;
+  }
+  .dash-main {
+    padding-top: 36px;
+    gap: 20px;
+  }
+  .dash-panel {
+    padding: 22px;
+    border-radius: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dash-in {
+    animation: none;
+  }
+}
