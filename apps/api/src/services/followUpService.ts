@@ -136,8 +136,9 @@ export async function sendBuyerTemplate(lead: Lead, kind: TemplateKind): Promise
     return { outcome: "logged" };
   }
   try {
-    await kipps.sendTemplate({ to: lead.phone, templateName: name, bodyParams: params });
-    await prisma.event.create({ data: { leadId: lead.id, type: "template.sent", payload: { kind, template: name, params } } });
+    const { messageId } = await kipps.sendTemplate({ to: lead.phone, templateName: name, bodyParams: params });
+    // Accepted by Meta, not yet delivered: the worker's delivery check adds template.delivered / .undelivered.
+    await prisma.event.create({ data: { leadId: lead.id, type: "template.sent", payload: { kind, template: name, params, messageId, sentTo: lead.phone } } });
     return { outcome: "sent" };
   } catch (err) {
     const message = err instanceof KippsError ? err.message : String(err);

@@ -70,6 +70,50 @@ async function request<T>(url: string, init: { method?: string; body?: unknown }
 
 const api = (path: string) => new URL(path, env.KIPPS_BASE_URL).toString();
 
+export interface KippsWhatsappTemplate {
+  name: string;
+  status: string;
+  language?: string;
+  category?: string;
+  components?: unknown[];
+}
+
+export interface KippsMessageStatus {
+  messageId: string;
+  status: string;
+  error: { code: number | null; title: string } | null;
+}
+
+/** Kipps keeps Meta's error as a JSON string: '[{"code": 131042, "title": "...", ...}]'. */
+export function metaError(raw: unknown): KippsMessageStatus["error"] {
+  if (raw == null || raw === "") return null;
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    const first = Array.isArray(parsed) ? parsed[0] : parsed;
+    if (first && typeof first === "object") {
+      const code = Number((first as { code?: unknown }).code);
+      return { code: Number.isFinite(code) ? code : null, title: String((first as { title?: unknown }).title ?? (first as { message?: unknown }).message ?? "") };
+    }
+  } catch {
+    /* not JSON: keep the text */
+  }
+  return { code: null, title: String(raw).slice(0, 200) };
+}
+
+const TEMPLATE_CACHE_MS = 5 * 60_000;
+let templateCache: { agentId: string; at: number; list: KippsWhatsappTemplate[] } | null = null;
+
+/** The agent's WhatsApp templates with Meta status, cached 5 min (a send needs each one's components). */
+async function whatsappTemplates(agentId: string): Promise<KippsWhatsappTemplate[]> {
+  if (templateCache && templateCache.agentId === agentId && Date.now() - templateCache.at < TEMPLATE_CACHE_MS) return templateCache.list;
+  const url = new URL(api("/integrations/get-whatsapp-templates/"));
+  url.searchParams.set("whatsapp_agent_id", agentId);
+  const res = await request<unknown>(url.toString());
+  const list = Array.isArray(res) ? (res as KippsWhatsappTemplate[]) : [];
+  templateCache = { agentId, at: Date.now(), list };
+  return list;
+}
+
 const CONTACTS = "/api/v1/contacts/contacts/";
 /** bulk_upload_text takes at most 100,000 chars; stay under it. */
 const BULK_MAX_CHARS = 90_000;
@@ -281,26 +325,52 @@ export const kipps = {
    * Send an approved WhatsApp template (opener backup, rep card fallback).
    * UNVERIFIED body field names, taken from the n8n Kipps node notes. Confirm in the P1-6 test.
    */
-  sendTemplate: (input: {
-    to: string;
-    templateName: string;
-    languageCode?: string;
-    bodyParams?: string[];
-    conversationId?: string;
-  }) => {
-    if (!env.KIPPS_WHATSAPP_AGENT_ID) throw new KippsError("KIPPS_WHATSAPP_AGENT_ID is not set");
-    return request<unknown>(api("/integrations/whatsapp-agent/send-template/"), {
+  sendTemplate: async (input: { to: string; templateName: string; bodyParams?: string[]; conversationId?: string }) => {
+    const agentId = env.KIPPS_WHATSAPP_AGENT_ID;
+    if (!agentId) throw new KippsError("KIPPS_WHATSAPP_AGENT_ID is not set");
+    // The body the verified n8n Kipps node sends (n8n-nodes-kipps 1.1.0): the template's own components,
+    // body values under parameters.body, the agent as agent_uuid. Kipps takes the language from the template.
+    // body_params / language_code are ignored: Meta then gets 0 params (#132000). Checked live 14 Dec 2026.
+    const template = (await whatsappTemplates(agentId)).find((t) => t.name === input.templateName);
+    if (!template) throw new KippsError(`WhatsApp template "${input.templateName}" not found on the agent`);
+    if (template.status !== "APPROVED") throw new KippsError(`WhatsApp template "${input.templateName}" is ${template.status}, not APPROVED`);
+    const res = await request<{ result?: { message_id?: string | null } } | null>(api("/integrations/whatsapp-agent/send-template/"), {
       method: "POST",
       body: {
-        whatsapp_agent_id: env.KIPPS_WHATSAPP_AGENT_ID,
         to: input.to,
-        template_name: input.templateName,
-        // Templates are created in Kipps as "English (US)" (Meta code en_US); "en" would not match them.
-        language_code: input.languageCode ?? "en_US",
-        body_params: input.bodyParams ?? [],
+        template_name: template.name,
+        template_components: template.components ?? [],
+        parameters: { body: input.bodyParams ?? [] },
+        agent_uuid: agentId,
         ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
       },
     });
+    // "Accepted by Meta" only. Whether it reached the phone shows later in recentMessages().
+    return { messageId: res?.result?.message_id ?? null };
+  },
+
+  /**
+   * Delivery status of the last messages Kipps holds for one phone on our WhatsApp agent. Kipps returns
+   * only the latest 10 per conversation, so check soon after sending. Status: sent, delivered, read or
+   * delivery_failed (then error has Meta's code, e.g. 131042 = no payment method on the WhatsApp account).
+   */
+  recentMessages: async (phone: string): Promise<KippsMessageStatus[]> => {
+    const agentId = env.KIPPS_WHATSAPP_AGENT_ID;
+    if (!agentId) throw new KippsError("KIPPS_WHATSAPP_AGENT_ID is not set");
+    const digits = phone.replace(/\D/g, "").slice(-10);
+    const url = new URL(api("/integrations/whatsapp-conversation-by-number/"));
+    url.searchParams.set("agent", agentId);
+    url.searchParams.set("search", digits);
+    const res = await request<{ results?: Array<{ phone_number?: string; messages?: Array<Record<string, unknown>> }> }>(url.toString());
+    const out: KippsMessageStatus[] = [];
+    for (const c of res?.results ?? []) {
+      if (!String(c.phone_number ?? "").replace(/\D/g, "").endsWith(digits)) continue;
+      for (const m of c.messages ?? []) {
+        if (typeof m.message_id !== "string") continue;
+        out.push({ messageId: m.message_id, status: String(m.delivery_status ?? ""), error: metaError(m.error_message) });
+      }
+    }
+    return out;
   },
 
   /** Outbound voice call (no-reply fallback). room_name must be unique per call. Confirm in P0-5. */

@@ -58,9 +58,13 @@ export const EVENT_TEXT: Record<string, string> = {
   "card.logged": "Rep card ready (WhatsApp not connected yet)",
   "card.sent": "Rep card sent on WhatsApp",
   "card.failed": "Rep card failed to send",
+  "card.delivered": "Rep card reached the rep's phone",
+  "card.undelivered": "Rep card did not reach the rep",
   "template.sent": "WhatsApp message sent to the buyer",
   "template.logged": "Buyer message ready (template not connected yet)",
   "template.failed": "Buyer message failed to send",
+  "template.delivered": "Buyer message reached the phone",
+  "template.undelivered": "Buyer message did not reach the phone",
   "followup.planned": "Follow-up planned",
   "followup.skipped": "Follow-up skipped",
   "call.started": "Voice call started",
@@ -74,7 +78,9 @@ export function eventDetail(e: LeadDetail["events"][number]): string {
   if (e.type === "kipps.skipped") return String(p.reason ?? "");
   if (e.type === "followup.planned") return `${String(p.kind).replace("_", " ")} · ${when.format(new Date(String(p.dueAt)))}`;
   if (e.type === "followup.skipped") return `${String(p.kind).replace("_", " ")} · ${String(p.reason ?? "")}`;
+  if (e.type === "template.undelivered" && p.message) return `${String(p.kind ?? "").replace("_", " ")} · ${String(p.message)}`;
   if (e.type.startsWith("template.") && p.kind && !p.message) return String(p.kind).replace("_", " ");
+  if (e.type === "card.undelivered" && p.message) return String(p.message);
   if (e.type.startsWith("escalation.") && p.rep) return String(p.rep);
   if (e.type.endsWith(".failed") && p.message) return String(p.message);
   return "";

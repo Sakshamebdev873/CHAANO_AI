@@ -1,12 +1,14 @@
 import { env } from "./env.js";
 import { logger } from "./lib/logger.js";
+import { checkDeliveries } from "./services/deliveryService.js";
 import { escalateDue } from "./services/escalationService.js";
 import { sendDueFollowUps } from "./services/followUpService.js";
 import { pollKippsQualifications } from "./services/kippsPoll.js";
 
 /**
  * In-process worker. Every WORKER_INTERVAL_SECONDS: move overdue escalations to the backup rep,
- * and send due follow-ups (visit reminder, warm nurture).
+ * send due follow-ups (visit reminder, warm nurture), and read back whether recent WhatsApp sends
+ * reached the phone (Meta can drop an accepted message later).
  * Every KIPPS_POLL_SECONDS (when a Triage campaign is set): read new qualification results from Kipps.
  * A tick never overlaps the previous one. State lives in Postgres, so a restart just carries on.
  */
@@ -28,6 +30,9 @@ export function startWorker(): () => void {
 
       const followUps = await sendDueFollowUps();
       if (followUps > 0) logger.info({ followUps }, "follow-ups sent");
+
+      const settled = await checkDeliveries();
+      if (settled > 0) logger.info({ settled }, "WhatsApp delivery status read back");
 
       if (env.KIPPS_TRIAGE_CAMPAIGN_ID && Date.now() - lastPoll >= env.KIPPS_POLL_SECONDS * 1000) {
         lastPoll = Date.now();

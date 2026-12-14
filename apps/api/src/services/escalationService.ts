@@ -60,12 +60,12 @@ async function sendCard(esc: Escalation & { rep: Rep; lead: Lead }): Promise<voi
     return;
   }
   try {
-    await kipps.sendTemplate({
+    const { messageId } = await kipps.sendTemplate({
       to: rep.phone,
       templateName: env.KIPPS_REP_CARD_TEMPLATE,
       bodyParams: [card.lead, card.phone, card.why, card.visit, card.ack],
     });
-    await prisma.event.create({ data: { leadId: lead.id, type: "card.sent", payload: { escalationId: esc.id, card } } });
+    await prisma.event.create({ data: { leadId: lead.id, type: "card.sent", payload: { escalationId: esc.id, card, messageId, sentTo: rep.phone } } });
   } catch (err) {
     const detail =
       err instanceof KippsError
