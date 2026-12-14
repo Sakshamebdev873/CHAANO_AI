@@ -48,7 +48,7 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
     // What the agent should tell the buyer next. Hot: a human calls within minutes.
     next:
       result.tier === "HOT"
-        ? "hot: tell the buyer our property expert will call within 5 minutes"
+        ? "hot: tell the buyer our property expert will call within 15 minutes"
         : result.tier === "JUNK"
           ? "junk: thank them politely and close the chat"
           : "continue: answer questions, offer brochure and a visit slot",

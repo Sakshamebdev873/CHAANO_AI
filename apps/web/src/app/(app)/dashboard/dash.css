@@ -444,6 +444,128 @@ body:has(.dash) > header {
   }
 }
 
+/* New lead form (/intake) */
+.intake-set {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.intake-set legend {
+  padding: 0;
+  margin-bottom: 16px;
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.intake-label {
+  display: block;
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.intake-input {
+  min-height: 46px;
+  font-size: 16px;
+}
+.intake-input::placeholder {
+  color: var(--color-faint);
+}
+.intake-input[aria-invalid="true"] {
+  border-color: var(--color-stop);
+}
+.intake-phone {
+  font-family: var(--font-auth-mono), ui-monospace, monospace;
+  font-size: 18px;
+  letter-spacing: 0.02em;
+}
+.intake-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.intake-chip {
+  position: relative;
+}
+.intake-chip input,
+.intake-consent input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.intake-chip span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 42px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 14px;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s, color 0.2s;
+}
+.intake-chip span:hover {
+  border-color: rgba(255, 255, 255, 0.4);
+  color: #fff;
+}
+.intake-chip input:checked + span {
+  background: #f4f4f4;
+  border-color: #f4f4f4;
+  color: #0b0b0b;
+  font-weight: 500;
+}
+.intake-chip input:focus-visible + span,
+.intake-consent input:focus-visible + .intake-switch {
+  outline: 2px solid #f4f4f4;
+  outline-offset: 2px;
+}
+.intake-consent {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 16px;
+  border: 1px solid var(--color-line);
+  background: var(--color-chip);
+  cursor: pointer;
+}
+.intake-switch {
+  flex: none;
+  position: relative;
+  width: 44px;
+  height: 26px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  transition: background 0.2s;
+}
+.intake-switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.intake-consent input:checked + .intake-switch {
+  background: #9fe0b8;
+}
+.intake-consent input:checked + .intake-switch::after {
+  transform: translateX(18px);
+  background: #0b0b0b;
+}
+.intake-submit {
+  min-height: 48px;
+  padding: 0 28px;
+  font-size: 15px;
+}
+
 @media (max-width: 700px) {
   .dash-wrap {
     padding: 0 18px;

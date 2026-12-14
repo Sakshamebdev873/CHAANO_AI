@@ -295,7 +295,8 @@ export const kipps = {
         whatsapp_agent_id: env.KIPPS_WHATSAPP_AGENT_ID,
         to: input.to,
         template_name: input.templateName,
-        language_code: input.languageCode ?? "en",
+        // Templates are created in Kipps as "English (US)" (Meta code en_US); "en" would not match them.
+        language_code: input.languageCode ?? "en_US",
         body_params: input.bodyParams ?? [],
         ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
       },
