@@ -11,6 +11,51 @@ Next.js intake (form / Excel / CSV)
   → Hot: rep card + visit booking · Warm: nurture · Cold: re-score · Junk: tag
 ```
 
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph SAVE
+    A[Next.js intake<br/>form · Excel · CSV] --> B[Express API<br/>normalise · junk check · dedupe]
+    B --> C[(Postgres / Neon)]
+    B --> D[Kipps Contacts<br/>upsert + custom fields]
+    B -. original file .-> F[(Cloudinary, private)]
+  end
+  subgraph ACTION
+    D --> E[Kipps WhatsApp agent 'Riya'<br/>Hinglish qualification chat]
+    E -- save_qualification API Function --> B
+  end
+  subgraph DECIDE_ESCALATE[DECIDE + ESCALATE]
+    B --> G{Score 0–100<br/>HOT · WARM · COLD · JUNK}
+    G -- HOT --> H[rep_hot_card WhatsApp template<br/>to the rep]
+    H -- rep_ack API Function --> B
+  end
+  subgraph FOLLOW_UP[FOLLOW-UP]
+    B --> I[Escalation monitor<br/>15 min, then backup rep]
+    B --> J[Kipps voicebot call<br/>when the buyer goes quiet]
+  end
+  C --> K[Next.js dashboard<br/>500 → 15 funnel, call queue, lead timeline]
+```
+
+## How we used Kipps.AI
+
+Kipps.AI is the conversation layer: it holds the contacts, runs the WhatsApp agent and sends the templates. Chhaano's Express API is the system of record around it (dedupe, scoring, escalation, audit trail).
+
+| Stage | Kipps.AI feature | How Chhaano uses it | Code |
+|---|---|---|---|
+| SAVE | Contacts REST API (`/api/v1/contacts/contacts/`, `bulk_upload_text/`) | Every clean, consenting lead is upserted as a Kipps contact; Excel/CSV uploads go in bulk | `apps/api/src/services/kippsSync.ts` |
+| SAVE | Contact custom fields | `pnpm kipps:setup` creates `lead_score`, `tier`, `budget`, `bhk`, `locality`, `visit_slot`, `enquiry_count`, `why_hot`, `stage`, `project`, `lead_sources` | `packages/shared/src/kipps.ts` |
+| ACTION | WhatsApp AI agent ("Riya", GPT-4.1 on Kipps) | Qualifies the buyer in Hinglish: budget, locality, BHK, timeline, loan, decision maker, visit slot | Prompt in the agent settings |
+| ACTION | Agent API Functions | `save_qualification` posts each answer to `POST /hooks/kipps/qualification`; `{{phone_number}}` ties the chat to the lead | `apps/api/src/routes/hooks.ts` |
+| DECIDE | Lead Qualification (`/campaign/leads/?lead_status=`) | Polled as a fallback when an API Function call is missed | `apps/api/src/services/kippsPoll.ts` |
+| ESCALATE | WhatsApp template (Meta-approved) | `rep_hot_card` goes to the rep for every HOT lead; the rep's "Call kar liya" reply calls `rep_ack` → `POST /hooks/kipps/rep-ack` | `apps/api/src/services/escalationService.ts` |
+| BOOK | Template `visit_confirmation` | Sent the moment the chat books a visit slot ("Sat 21 Dec, 11am" is read as IST) | `apps/api/src/services/followUpService.ts` |
+| FOLLOW-UP | Templates `visit_reminder`, `warm_nurture` | Planned as `FollowUp` rows: reminder 24 h before the visit, nurture 72 h after a lead turns WARM. The worker sends them when due and skips leads that opted out or moved on | `apps/api/src/services/followUpService.ts` |
+| FOLLOW-UP | Template `precall_notice` + voicebot (`/speech/phone-call/`) | A buyer who stopped replying gets a heads-up, then an AI call (`POST /demo/no-reply/:leadId`) | `apps/api/src/routes/escalations.ts` |
+| AUDIT | Inbox / chat logs | Full conversation per lead; Chhaano keeps its own event timeline next to it | dashboard → lead detail |
+
+Every Kipps call goes through one client (`apps/api/src/lib/kipps.ts`) with `Api-Key` auth, a 10 s timeout and backoff on 429/5xx. Incoming API Function calls are checked with an `X-Chhaano-Secret` header (constant-time compare). Leads without WhatsApp opt-in, and junk leads, never reach Kipps.
+
 ## Stack
 
 | Layer | Choice |
