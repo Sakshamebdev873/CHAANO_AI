@@ -67,7 +67,10 @@ async function sendCard(esc: Escalation & { rep: Rep; lead: Lead }): Promise<voi
     });
     await prisma.event.create({ data: { leadId: lead.id, type: "card.sent", payload: { escalationId: esc.id, card } } });
   } catch (err) {
-    const detail = err instanceof KippsError ? { message: err.message, status: err.status ?? null } : { message: String(err) };
+    const detail =
+      err instanceof KippsError
+        ? { message: err.message, status: err.status ?? null, body: err.body != null ? JSON.stringify(err.body).slice(0, 500) : null }
+        : { message: String(err) };
     logger.error({ leadId: lead.id, ...detail }, "rep card failed");
     await prisma.event.create({ data: { leadId: lead.id, type: "card.failed", payload: { escalationId: esc.id, ...detail } } });
   }

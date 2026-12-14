@@ -33,6 +33,13 @@ describe("parseVisitSlot", () => {
     ["21 Dec", "2026-12-21T11:00:00"],
     ["5 Jan, 10am", "2027-01-05T10:00:00"],
     ["14 Dec 2026, 6pm", "2026-12-14T18:00:00"],
+    // Weekdays: NOW is Monday 14 Dec, 12:00 IST.
+    ["Saturday 4pm", "2026-12-19T16:00:00"],
+    ["Sun 11:30 am", "2026-12-20T11:30:00"],
+    ["Mon 6pm", "2026-12-14T18:00:00"],
+    ["Monday 11am", "2026-12-21T11:00:00"],
+    ["Sunday shaam 4 baje", "2026-12-20T16:00:00"],
+    ["Sat 17:00", "2026-12-19T17:00:00"],
   ])("%s → %s IST", (text, iso) => {
     expect(mod.parseVisitSlot(text, NOW)?.toISOString()).toBe(ist(iso).toISOString());
   });
@@ -41,7 +48,7 @@ describe("parseVisitSlot", () => {
     expect(mod.parseVisitSlot("2026-12-21T11:00:00+05:30", NOW)?.toISOString()).toBe("2026-12-21T05:30:00.000Z");
   });
 
-  it.each(["kal shaam", "weekend", "", null, "31 Foo 11am", "21 Dec 25:00"])("vague or bad %j → null", (text) => {
+  it.each(["kal shaam", "weekend", "", null, "31 Foo 11am", "21 Dec 25:00", "Saturday", "Sat 25:00"])("vague or bad %j → null", (text) => {
     expect(mod.parseVisitSlot(text as string | null, NOW)).toBeNull();
   });
 });

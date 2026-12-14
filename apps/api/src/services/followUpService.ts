@@ -36,7 +36,7 @@ export function parseVisitSlot(text: string | null | undefined, now = new Date()
     return Number.isFinite(ms) && new Date(ms).getUTCFullYear() >= 2026 ? new Date(ms) : null;
   }
   const date = /\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})\b(?:\s+(\d{4}))?/i.exec(t);
-  if (!date) return null;
+  if (!date || MONTHS.indexOf(date[2]!.slice(0, 3).toLowerCase()) < 0) return weekdaySlot(t, now);
   const day = Number(date[1]);
   const month = MONTHS.indexOf(date[2]!.slice(0, 3).toLowerCase());
   if (month < 0 || day < 1 || day > 31) return null;
@@ -58,6 +58,40 @@ export function parseVisitSlot(text: string | null | undefined, now = new Date()
   const thisYear = at(now.getUTCFullYear());
   // "21 Dec" said on 14 Dec is this year; "5 Jan" said on 14 Dec is next year. A day in the past by more than a day rolls over.
   return thisYear.getTime() < now.getTime() - 86_400_000 ? at(now.getUTCFullYear() + 1) : thisYear;
+}
+
+const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+/** Hour and minute from "4pm", "11:30 am", "16:00", "shaam 4 baje" (shaam/raat = pm). Null when there is no time. */
+function timeOf(text: string): { hour: number; minute: number } | null {
+  const ampm = /\b(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)\b/i.exec(text);
+  const h24 = /\b(\d{1,2})[:.](\d{2})\b/.exec(text);
+  const baje = /\b(\d{1,2})(?:[:.](\d{2}))?\s*baje\b/i.exec(text);
+  const m = ampm ?? h24 ?? baje;
+  if (!m) return null;
+  let hour = Number(m[1]);
+  const minute = m[2] ? Number(m[2]) : 0;
+  const suffix = ampm ? m[3]!.toLowerCase() : null;
+  if (suffix === "pm" && hour < 12) hour += 12;
+  if (suffix === "am" && hour === 12) hour = 0;
+  if (!suffix && !h24 && /\b(shaam|sham|raat|dopahar|evening|afternoon)\b/i.test(text) && hour < 12) hour += 12;
+  return hour > 23 || minute > 59 ? null : { hour, minute };
+}
+
+/** "Saturday 4pm", "Sun 11am": the next such day (today if that time is still ahead), IST. */
+function weekdaySlot(text: string, now: Date): Date | null {
+  const wd = /\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\b/i.exec(text);
+  if (!wd) return null;
+  const time = timeOf(text);
+  if (!time) return null;
+  const target = WEEKDAYS.indexOf(wd[1]!.toLowerCase());
+  const istNow = new Date(now.getTime() + IST_OFFSET_MIN * 60_000);
+  for (let add = 0; add < 8; add++) {
+    const d = new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate() + add, time.hour, time.minute));
+    const at = new Date(d.getTime() - IST_OFFSET_MIN * 60_000);
+    if (d.getUTCDay() === target && at.getTime() > now.getTime()) return at;
+  }
+  return null;
 }
 
 const istTime = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" });
@@ -107,8 +141,10 @@ export async function sendBuyerTemplate(lead: Lead, kind: TemplateKind): Promise
     return { outcome: "sent" };
   } catch (err) {
     const message = err instanceof KippsError ? err.message : String(err);
-    logger.error({ leadId: lead.id, kind, message }, "buyer template failed");
-    await prisma.event.create({ data: { leadId: lead.id, type: "template.failed", payload: { kind, template: name, message } } });
+    // Kipps says why in the body (unknown template, not approved, bad params): keep it for the timeline.
+    const body = err instanceof KippsError && err.body != null ? JSON.stringify(err.body).slice(0, 500) : null;
+    logger.error({ leadId: lead.id, kind, message, body }, "buyer template failed");
+    await prisma.event.create({ data: { leadId: lead.id, type: "template.failed", payload: { kind, template: name, message, body } } });
     return { outcome: "failed", error: message };
   }
 }
