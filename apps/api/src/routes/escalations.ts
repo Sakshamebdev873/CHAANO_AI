@@ -6,6 +6,7 @@ import { KippsError, kipps } from "../lib/kipps.js";
 import { prisma } from "../lib/prisma.js";
 import { requireServer } from "../middleware/auth.js";
 import { ackEscalation, verifyAckToken } from "../services/escalationService.js";
+import { sendBuyerTemplate } from "../services/followUpService.js";
 
 export const escalationsRouter = Router();
 
@@ -86,10 +87,12 @@ escalationsRouter.post("/demo/no-reply/:leadId", requireServer, async (req, res)
     res.status(503).json({ error: "voice_not_configured", message: "Set KIPPS_VOICEBOT_ID (and a Kipps calling number) first." });
     return;
   }
+  // precall_notice first ("AI assistant 1 minute mein call karegi"). Its failure never blocks the call.
+  const precall = await sendBuyerTemplate(lead, "precall_notice");
   try {
     const call = await kipps.phoneCall(lead.phone);
     await prisma.event.create({ data: { leadId: lead.id, type: "call.started", payload: { via: "demo/no-reply", response: (call ?? null) as never } } });
-    res.json({ ok: true });
+    res.json({ ok: true, precall: precall.outcome });
   } catch (err) {
     const detail = err instanceof KippsError ? { message: err.message, status: err.status ?? null } : { message: String(err) };
     await prisma.event.create({ data: { leadId: lead.id, type: "call.failed", payload: detail } });

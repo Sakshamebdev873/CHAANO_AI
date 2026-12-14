@@ -58,6 +58,11 @@ export const EVENT_TEXT: Record<string, string> = {
   "card.logged": "Rep card ready (WhatsApp not connected yet)",
   "card.sent": "Rep card sent on WhatsApp",
   "card.failed": "Rep card failed to send",
+  "template.sent": "WhatsApp message sent to the buyer",
+  "template.logged": "Buyer message ready (template not connected yet)",
+  "template.failed": "Buyer message failed to send",
+  "followup.planned": "Follow-up planned",
+  "followup.skipped": "Follow-up skipped",
   "call.started": "Voice call started",
   "call.failed": "Voice call failed",
 };
@@ -67,6 +72,9 @@ export function eventDetail(e: LeadDetail["events"][number]): string {
   if (e.type === "qual.saved") return `${p.tier} · score ${p.score}${p.kippsTier ? ` · Kipps said ${p.kippsTier}` : ""}`;
   if (e.type === "lead.merged") return `enquiry #${p.enquiryCount} from ${(p.sources as string[] | undefined)?.join(", ")}`;
   if (e.type === "kipps.skipped") return String(p.reason ?? "");
+  if (e.type === "followup.planned") return `${String(p.kind).replace("_", " ")} · ${when.format(new Date(String(p.dueAt)))}`;
+  if (e.type === "followup.skipped") return `${String(p.kind).replace("_", " ")} · ${String(p.reason ?? "")}`;
+  if (e.type.startsWith("template.") && p.kind && !p.message) return String(p.kind).replace("_", " ");
   if (e.type.startsWith("escalation.") && p.rep) return String(p.rep);
   if (e.type.endsWith(".failed") && p.message) return String(p.message);
   return "";

@@ -26,6 +26,24 @@ const schema = z.object({
   KIPPS_POLL_SECONDS: z.coerce.number().int().min(10).default(60),
   /** Approved WhatsApp template for the hot-buyer card. Until it exists, cards are logged, not sent. */
   KIPPS_REP_CARD_TEMPLATE: optional,
+  /** Buyer-side templates (#10, #11, #12). Each one unset = that message is logged on the timeline, not sent. */
+  KIPPS_VISIT_CONFIRM_TEMPLATE: optional,
+  KIPPS_VISIT_REMINDER_TEMPLATE: optional,
+  KIPPS_NURTURE_TEMPLATE: optional,
+  KIPPS_PRECALL_TEMPLATE: optional,
+  /** Hours before the visit that the reminder goes out. */
+  VISIT_REMINDER_HOURS: z.coerce.number().positive().default(24),
+  /** Hours after a lead turns WARM that the nurture message goes out. */
+  NURTURE_DELAY_HOURS: z.coerce.number().positive().default(72),
+  /** Demo: every follow-up fires this many minutes after it is planned, whatever the visit date. */
+  FOLLOWUP_DEMO_MINUTES: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.coerce.number().positive().optional()),
+  /** The project the broker is selling, as the templates quote it. Defaults are the demo placeholders. */
+  PROJECT_NAME: z.string().trim().min(1).default("Demo Heights"),
+  PROJECT_ADDRESS: z.string().trim().min(1).default("Survey No. 12, Wakad, Pune 411057"),
+  PROJECT_RERA: z.string().trim().min(1).default("P52100000000"),
+  PROJECT_MAP_URL: z.string().trim().min(1).default("https://maps.google.com/?q=Wakad"),
+  PROJECT_POSSESSION: z.string().trim().min(1).default("Dec 2028"),
+  PROJECT_PAYMENT_PLAN: z.string().trim().min(1).default("10:80:10 plan, booking pe sirf 10%"),
   /** Minutes a rep has to tap "Call kar liya" before the backup rep gets the card. Demo: 2. */
   ESCALATION_MINUTES: z.coerce.number().positive().default(15),
   WORKER_INTERVAL_SECONDS: z.coerce.number().int().min(5).default(30),

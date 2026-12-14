@@ -1,0 +1,92 @@
+// Pure parts of the follow-up service: slot parsing, template parameters, due times. No DB, no network.
+import { beforeAll, describe, expect, it } from "vitest";
+
+// Pinned here so a local .env (dotenv never overrides) cannot change the expectations.
+Object.assign(process.env, {
+  DATABASE_URL: process.env.DATABASE_URL ?? "postgresql://unused@localhost/unused",
+  FOLLOWUP_DEMO_MINUTES: "",
+  VISIT_REMINDER_HOURS: "24",
+  NURTURE_DELAY_HOURS: "72",
+  PROJECT_NAME: "Demo Heights",
+  PROJECT_ADDRESS: "Survey No. 12, Wakad, Pune 411057",
+  PROJECT_RERA: "P52100000000",
+  PROJECT_MAP_URL: "https://maps.google.com/?q=Wakad",
+  PROJECT_POSSESSION: "Dec 2028",
+  PROJECT_PAYMENT_PLAN: "10:80:10 plan",
+});
+
+let mod: typeof import("./followUpService.js");
+beforeAll(async () => {
+  mod = await import("./followUpService.js");
+});
+
+const NOW = new Date("2026-12-14T06:30:00Z"); // 14 Dec, 12:00 IST
+const ist = (iso: string) => new Date(`${iso}+05:30`);
+
+describe("parseVisitSlot", () => {
+  it.each([
+    ["Sat 21 Dec, 11am", "2026-12-21T11:00:00"],
+    ["21 December 4:30 PM", "2026-12-21T16:30:00"],
+    ["Sun 22nd Dec 12pm", "2026-12-22T12:00:00"],
+    ["22 Dec, 12am", "2026-12-22T00:00:00"],
+    ["21 Dec 17:15", "2026-12-21T17:15:00"],
+    ["21 Dec", "2026-12-21T11:00:00"],
+    ["5 Jan, 10am", "2027-01-05T10:00:00"],
+    ["14 Dec 2026, 6pm", "2026-12-14T18:00:00"],
+  ])("%s → %s IST", (text, iso) => {
+    expect(mod.parseVisitSlot(text, NOW)?.toISOString()).toBe(ist(iso).toISOString());
+  });
+
+  it("reads ISO with its own offset", () => {
+    expect(mod.parseVisitSlot("2026-12-21T11:00:00+05:30", NOW)?.toISOString()).toBe("2026-12-21T05:30:00.000Z");
+  });
+
+  it.each(["kal shaam", "weekend", "", null, "31 Foo 11am", "21 Dec 25:00"])("vague or bad %j → null", (text) => {
+    expect(mod.parseVisitSlot(text as string | null, NOW)).toBeNull();
+  });
+});
+
+describe("templateParams", () => {
+  const lead = { firstName: "Rahul", visitSlot: ist("2026-12-21T11:00:00"), visitSlotText: "Sat 21 Dec, 11am", bhk: "3bhk" };
+
+  it("visit_confirmation: project, slot as said, address, RERA", () => {
+    expect(mod.templateParams("visit_confirmation", lead)).toEqual(["Demo Heights", "Sat 21 Dec, 11am", "Survey No. 12, Wakad, Pune 411057", "P52100000000"]);
+  });
+
+  it("visit_reminder: IST time, project, address, map", () => {
+    expect(mod.templateParams("visit_reminder", lead)).toEqual(["11:00 AM", "Demo Heights", "Survey No. 12, Wakad, Pune 411057", "https://maps.google.com/?q=Wakad"]);
+  });
+
+  it("visit_reminder without a parsed time falls back to the text", () => {
+    expect(mod.templateParams("visit_reminder", { ...lead, visitSlot: null })[0]).toBe("Sat 21 Dec, 11am");
+  });
+
+  it("warm_nurture: name, BHK, plan, possession, RERA", () => {
+    expect(mod.templateParams("warm_nurture", lead)).toEqual(["Rahul", "3 BHK", "10:80:10 plan", "Dec 2028", "P52100000000"]);
+    expect(mod.templateParams("warm_nurture", { ...lead, bhk: "2" })[1]).toBe("2 BHK");
+    expect(mod.templateParams("warm_nurture", { ...lead, bhk: null, firstName: null })).toEqual(["ji", "Demo Heights", "10:80:10 plan", "Dec 2028", "P52100000000"]);
+  });
+
+  it("precall_notice: name, project", () => {
+    expect(mod.templateParams("precall_notice", lead)).toEqual(["Rahul", "Demo Heights"]);
+  });
+});
+
+describe("followUpDue", () => {
+  it("reminder 24 h before the visit", () => {
+    expect(mod.followUpDue("visit_reminder", { visitSlot: ist("2026-12-21T11:00:00") }, NOW)?.toISOString()).toBe(ist("2026-12-20T11:00:00").toISOString());
+  });
+
+  it("visit sooner than 24 h: reminder now", () => {
+    expect(mod.followUpDue("visit_reminder", { visitSlot: ist("2026-12-14T18:00:00") }, NOW)?.getTime()).toBe(NOW.getTime());
+  });
+
+  it("no parsed visit time, or a past one: no reminder", () => {
+    expect(mod.followUpDue("visit_reminder", { visitSlot: null }, NOW)).toBeNull();
+    expect(mod.followUpDue("visit_reminder", { visitSlot: ist("2026-12-13T11:00:00") }, NOW)).toBeNull();
+  });
+
+  it("nurture 72 h after turning warm", () => {
+    expect(mod.followUpDue("warm_nurture", { visitSlot: null }, NOW)?.getTime()).toBe(NOW.getTime() + 72 * 3_600_000);
+  });
+});

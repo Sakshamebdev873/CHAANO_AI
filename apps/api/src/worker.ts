@@ -1,10 +1,12 @@
 import { env } from "./env.js";
 import { logger } from "./lib/logger.js";
 import { escalateDue } from "./services/escalationService.js";
+import { sendDueFollowUps } from "./services/followUpService.js";
 import { pollKippsQualifications } from "./services/kippsPoll.js";
 
 /**
- * In-process worker. Every WORKER_INTERVAL_SECONDS: move overdue escalations to the backup rep.
+ * In-process worker. Every WORKER_INTERVAL_SECONDS: move overdue escalations to the backup rep,
+ * and send due follow-ups (visit reminder, warm nurture).
  * Every KIPPS_POLL_SECONDS (when a Triage campaign is set): read new qualification results from Kipps.
  * A tick never overlaps the previous one. State lives in Postgres, so a restart just carries on.
  */
@@ -23,6 +25,9 @@ export function startWorker(): () => void {
     try {
       const moved = await escalateDue();
       if (moved > 0) logger.info({ moved }, "escalations moved to backup rep");
+
+      const followUps = await sendDueFollowUps();
+      if (followUps > 0) logger.info({ followUps }, "follow-ups sent");
 
       if (env.KIPPS_TRIAGE_CAMPAIGN_ID && Date.now() - lastPoll >= env.KIPPS_POLL_SECONDS * 1000) {
         lastPoll = Date.now();

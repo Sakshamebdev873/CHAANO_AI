@@ -72,6 +72,7 @@ model Lead {
   enquiries      Enquiry[]
   qualifications Qualification[]
   escalations    Escalation[]
+  followUps      FollowUp[]
   events         Event[]
 
   @@index([tier, stage])
@@ -126,6 +127,33 @@ model Escalation {
 }
 
 /// Audit trail, and the source of the dashboard's "agent trace" view.
+enum FollowUpStatus {
+  PENDING
+  SENDING
+  SENT
+  LOGGED
+  FAILED
+  SKIPPED
+}
+
+/// A WhatsApp template due later (visit reminder, warm nurture). One per lead and kind.
+/// Timers live here (dueAt), never in setTimeout, so a restart loses nothing.
+model FollowUp {
+  id        String         @id @default(cuid())
+  lead      Lead           @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  leadId    String
+  kind      String // visit_reminder, warm_nurture
+  status    FollowUpStatus @default(PENDING)
+  dueAt     DateTime
+  sentAt    DateTime?
+  error     String?
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@unique([leadId, kind])
+  @@index([status, dueAt])
+}
+
 model Event {
   id        String   @id @default(cuid())
   lead      Lead?    @relation(fields: [leadId], references: [id], onDelete: Cascade)

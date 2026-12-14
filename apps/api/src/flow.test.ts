@@ -6,6 +6,7 @@ import { createApp } from "./app.js";
 import { drain } from "./lib/background.js";
 import { prisma } from "./lib/prisma.js";
 import { ackToken, escalateDue } from "./services/escalationService.js";
+import { sendDueFollowUps } from "./services/followUpService.js";
 
 const run = process.env.DB_TESTS === "1";
 const app = createApp();
@@ -88,6 +89,35 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
     const again = await save({ phone: HOT.phone, notes: "floor plan bhejo" });
     expect(again.body.stage).toBe("VISIT_BOOKED");
     expect(await prisma.escalation.count()).toBe(1);
+  });
+
+  it("booked visit: confirmation goes out (logged here), reminder planned before the visit", async () => {
+    await save(HOT);
+    const lead = await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340001" }, include: { followUps: true, events: true } });
+    expect(lead.visitSlot).not.toBeNull();
+    const confirm = lead.events.find((e) => e.type === "template.logged" && (e.payload as { kind?: string }).kind === "visit_confirmation");
+    expect(confirm).toBeDefined();
+    const reminder = lead.followUps.find((f) => f.kind === "visit_reminder");
+    expect(reminder?.status).toBe("PENDING");
+    expect(reminder!.dueAt.getTime()).toBeLessThan(lead.visitSlot!.getTime());
+
+    // Same slot again: no second confirmation.
+    await save({ phone: HOT.phone, visit_slot: HOT.visit_slot });
+    expect(await prisma.event.count({ where: { leadId: lead.id, type: "template.logged" } })).toBe(1);
+  });
+
+  it("warm lead: nurture planned once, the worker sends it when due", async () => {
+    const warm = { phone: "+91 98123 40003", name: "Neha", budget: "85L", bhk: "2", locality: "Hinjewadi", timeline: "6 months", loan_status: "eligibility check chal raha", decision_maker: "self" };
+    const res = await save(warm);
+    expect(res.body.tier).toBe("WARM");
+    await save({ phone: warm.phone, notes: "payment plan bhejo" });
+    const rows = await prisma.followUp.findMany({ where: { lead: { phone: "+919812340003" } } });
+    expect(rows.map((r) => [r.kind, r.status])).toEqual([["warm_nurture", "PENDING"]]);
+
+    expect(await sendDueFollowUps(new Date(Date.now() + 10 * 86_400_000))).toBe(1);
+    const after = await prisma.followUp.findUniqueOrThrow({ where: { id: rows[0]!.id } });
+    expect(after.status).toBe("LOGGED"); // no Kipps key in tests: written to the timeline, not sent
+    expect(await sendDueFollowUps(new Date(Date.now() + 10 * 86_400_000))).toBe(0);
   });
 
   it("an unknown phone becomes a WhatsApp-inbound lead", async () => {

@@ -10,8 +10,10 @@ import {
 } from "@chhaano/shared";
 import type { Lead, Prisma, Stage } from "../generated/prisma/client.js";
 import { afterPrevious, chain } from "../lib/background.js";
+import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { openEscalation } from "./escalationService.js";
+import { afterQualification, parseVisitSlot } from "./followUpService.js";
 import { refreshKippsContact } from "./kippsSync.js";
 
 export interface SaveResult {
@@ -55,13 +57,6 @@ function nextStage(lead: Lead, result: ScoreResult, hasVisit: boolean, optout: b
     default:
       return "CONTACTED";
   }
-}
-
-/** ISO or "2026-12-21 11:00" style slots become a real date; "Sat 21 Dec, 11am" stays text only. */
-function slotDate(text: string | undefined): Date | null {
-  if (!text) return null;
-  const ms = Date.parse(text);
-  return Number.isFinite(ms) && new Date(ms).getFullYear() >= 2026 ? new Date(ms) : null;
 }
 
 async function findOrCreateLead(e164: string, q: QualificationPayload): Promise<{ lead: Lead; created: boolean }> {
@@ -131,12 +126,12 @@ export async function saveQualification(
     ...(q.loan_status ? { loanStatus: q.loan_status } : {}),
     ...(q.purpose ? { purpose: q.purpose } : {}),
     ...(q.decision_maker ? { decisionMaker: q.decision_maker } : {}),
-    ...(visitText ? { visitSlotText: visitText, visitSlot: slotDate(visitText) } : {}),
+    ...(visitText ? { visitSlotText: visitText, visitSlot: parseVisitSlot(visitText) } : {}),
     ...(result.tier === "JUNK" ? { junkReason: `agent:${signals.disqualifier}` } : {}),
   };
 
   const persisted = (async () => {
-    await prisma.$transaction([
+    const [, , updated] = await prisma.$transaction([
       prisma.qualification.create({
         data: {
           leadId: lead.id,
@@ -167,6 +162,7 @@ export async function saveQualification(
       }),
     ]);
     if (result.tier === "HOT" && stage !== "OPTOUT") await openEscalation(lead.id);
+    await afterQualification(lead, updated).catch((err) => logger.error({ err, leadId: lead.id }, "follow-up planning failed"));
     refreshKippsContact(lead.id);
   })();
   chain(phone.e164, persisted);
