@@ -1,3 +1,5 @@
+import { romanizeHindi } from "./hindi";
+
 /**
  * Chhaano's lead-scoring rubric: adapted BANT, 10 signals, 100 points.
  * The weights are our proposal, not a validated model; a pilot calibrates them on closed deals.
@@ -275,8 +277,8 @@ const lower = (raw: string | null | undefined) => (raw ?? "").toLowerCase().trim
 export function parseTimeline(raw: string | number | null | undefined): number | "browsing" | undefined {
   if (raw === null || raw === undefined || raw === "") return undefined;
   if (typeof raw === "number") return raw;
-  const text = lower(raw);
-  if (/brows|just (looking|checking)|price (dekh|check)|sirf dekh|abhi nahi|not (now|sure)|no plan/.test(text)) return "browsing";
+  const text = romanizeHindi(lower(raw));
+  if (/brows|just (looking|checking)|price (dekh|check)|sirf dekh|bas dekh|abhi nahi|not (now|sure)|no plan/.test(text)) return "browsing";
   if (/immediate|turant|asap|right away|this month|is mahine|ready to buy/.test(text)) return 1;
   const units = "(week|hafte|hafta|month|mahin|mahee|mnth|year|saal|sal\\b|yr)";
   const range = text.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(?:-|–|to|se)\\s*(\\d+(?:\\.\\d+)?)\\s*${units}?`));

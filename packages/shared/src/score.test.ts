@@ -180,6 +180,10 @@ describe("parsers", () => {
     ["turant", 1],
     ["2 weeks", 1],
     ["bas price dekh raha hoon", "browsing"],
+    ["अह, दो महीने में", 2],
+    ["तीन से छह महीने", 6],
+    ["अभी बस देख रहा हूं", "browsing"],
+    ["एक साल", 12],
   ])("timeline %s → %s", (raw, months) => {
     expect(parseTimeline(raw)).toBe(months);
   });

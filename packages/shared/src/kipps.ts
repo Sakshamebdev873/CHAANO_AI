@@ -1,3 +1,5 @@
+import { romanizeHindi } from "./hindi";
+
 /**
  * The shape of a lead inside Kipps Contacts (REST API, /api/v1/contacts/).
  * Field names here must match the custom fields that `pnpm kipps:setup` creates.
@@ -73,11 +75,11 @@ const UNIT: Record<string, number> = {
 
 /**
  * Turn a free-text budget ("80L", "1.2 Cr", "90 lakh", "75,00,000", "60-80L", "80 lakh – 1 crore")
- * into rupees. A range gives its upper end. Returns undefined when there is no number to read.
+ * into rupees; Devanagari ("डेढ़ करोड़", "अस्सी लाख") and "dedh crore" work too. A range gives its upper end. Returns undefined when there is no number to read.
  */
 export function parseBudgetInr(raw: string | null | undefined): number | undefined {
   if (!raw) return undefined;
-  const text = raw.toLowerCase().replace(/₹|rs\.?|inr/g, "").replace(/,/g, "").trim();
+  const text = romanizeHindi(raw).replace(/₹|rs\.?|inr/g, "").replace(/,/g, "").trim();
   const last = [...text.matchAll(/(\d+(?:\.\d+)?)\s*(crores?|cr|lakhs?|lacs?|lac|l|k)?(?![a-z])/g)].at(-1);
   if (!last) return undefined;
 
