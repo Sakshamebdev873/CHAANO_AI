@@ -46,13 +46,13 @@ async function pickRep(backup: boolean): Promise<Rep | null> {
  * Send the hot-buyer card to a rep. Needs the WhatsApp agent and an approved card template;
  * until then the card is written to the Event log (the dashboard shows it) and nothing is sent.
  */
-async function sendCard(esc: Escalation & { rep: Rep; lead: Lead }): Promise<void> {
+async function sendCard(esc: Escalation & { rep: Rep; lead: Lead }, whyOverride?: string): Promise<void> {
   const { lead, rep } = esc;
   const card = {
     to: rep.name,
     lead: lead.firstName ?? "Buyer",
     phone: lead.phone,
-    why: lead.whyHot ?? `Score ${lead.leadScore ?? "?"}`,
+    why: whyOverride ?? lead.whyHot ?? `Score ${lead.leadScore ?? "?"}`,
     visit: lead.visitSlotText ?? "not booked yet",
     call: `tel:${lead.phone}`,
     ack: ackUrl(esc.id),
@@ -82,7 +82,7 @@ async function sendCard(esc: Escalation & { rep: Rep; lead: Lead }): Promise<voi
  * Open an escalation for a HOT lead, once. A lead that already has an open (PENDING) or ACKED one
  * keeps it, so a second qualification save does not send a second card.
  */
-export async function openEscalation(leadId: string): Promise<Escalation | null> {
+export async function openEscalation(leadId: string, opts: { why?: string } = {}): Promise<Escalation | null> {
   const open = await prisma.escalation.findFirst({ where: { leadId, status: { in: ["PENDING", "ACKED"] } } });
   if (open) return open;
 
@@ -96,8 +96,43 @@ export async function openEscalation(leadId: string): Promise<Escalation | null>
     include: { rep: true, lead: true },
   });
   await prisma.event.create({ data: { leadId, type: "escalation.opened", payload: { escalationId: esc.id, rep: rep.name, dueAt: esc.dueAt.toISOString() } } });
-  await sendCard(esc);
+  await sendCard(esc, opts.why);
   return esc;
+}
+
+export const HANDOFF_REASONS = ["asked_human", "angry", "negotiation", "other"] as const;
+export type HandoffReason = (typeof HANDOFF_REASONS)[number];
+
+const HANDOFF_TEXT: Record<HandoffReason, string> = {
+  asked_human: "Buyer asked for a person",
+  angry: "Buyer is upset",
+  negotiation: "Buyer wants to negotiate price",
+  other: "Agent handed the chat over",
+};
+
+/** Map whatever the agent sent ("talk to human", "gussa", "discount") to one of our reasons. */
+export function handoffReason(raw: string | undefined): HandoffReason {
+  const r = (raw ?? "").toLowerCase();
+  if ((HANDOFF_REASONS as readonly string[]).includes(r)) return r as HandoffReason;
+  if (/negotia|discount|price|rate|kam\b|deal|payment|offer/.test(r)) return "negotiation";
+  if (/angry|upset|gussa|abus|complain|rude|frustrat/.test(r)) return "angry";
+  if (/human|person|insaan|agent|call|baat|real|someone|builder/.test(r)) return "asked_human";
+  return "other";
+}
+
+/**
+ * The WhatsApp agent handed the chat to a human (Kipps "Assign to Human Agent"): the buyer asked for a
+ * person, got upset, or wants to negotiate. We log it on the timeline and give the rep a card that says
+ * why, with the same ack timer as a HOT lead. A lead that already has an open escalation keeps it (its rep
+ * already has a card); an opted-out lead gets no card.
+ */
+export async function handOffToHuman(leadId: string, reason: HandoffReason, note?: string): Promise<{ escalationId: string | null }> {
+  const lead = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+  await prisma.event.create({ data: { leadId, type: "human.handoff", payload: { reason, note: note ?? null } } });
+  if (lead.stage === "OPTOUT") return { escalationId: null };
+  const why = [HANDOFF_TEXT[reason], note].filter(Boolean).join(": ").slice(0, 200);
+  const esc = await openEscalation(leadId, { why });
+  return { escalationId: esc?.id ?? null };
 }
 
 export type AckResult = { ok: true; escalationId: string; leadId: string; already: boolean } | { ok: false; error: "not_found" };

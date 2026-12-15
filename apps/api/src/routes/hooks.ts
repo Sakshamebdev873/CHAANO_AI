@@ -2,11 +2,11 @@ import { normalizePhone, qualificationPayloadSchema } from "@chhaano/shared";
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
-import { track } from "../lib/background.js";
+import { afterPrevious, chain, track } from "../lib/background.js";
 import { prisma } from "../lib/prisma.js";
 import { requireHookSecret } from "../middleware/auth.js";
-import { ackByPhones } from "../services/escalationService.js";
-import { saveQualification } from "../services/qualificationService.js";
+import { ackByPhones, handOffToHuman, handoffReason } from "../services/escalationService.js";
+import { findOrCreateLead, saveQualification } from "../services/qualificationService.js";
 
 export const hooksRouter = Router();
 
@@ -53,6 +53,36 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
           ? "junk: thank them politely and close the chat"
           : "continue: answer questions, offer brochure and a visit slot",
   });
+});
+
+const handoffSchema = z.object({
+  phone: z.union([z.string(), z.number()]).transform((v) => String(v).trim()),
+  reason: z.string().trim().max(200).optional(),
+  note: z.string().trim().max(300).optional(),
+});
+
+/**
+ * The agent's `handoff` API Function: called right before Kipps' "Assign to Human Agent" when the buyer
+ * asks for a person, is upset, or wants to negotiate. Answers at once; the rep card goes out after.
+ */
+hooksRouter.post("/hooks/kipps/handoff", async (req, res) => {
+  const parsed = handoffSchema.safeParse(req.body ?? {});
+  const phone = parsed.success ? normalizePhone(parsed.data.phone) : undefined;
+  if (!parsed.success || !phone?.ok) {
+    res.status(422).json({ ok: false, error: "invalid_phone" });
+    return;
+  }
+  const reason = handoffReason(parsed.data.reason);
+  const note = parsed.data.note || (parsed.data.reason && parsed.data.reason !== reason ? parsed.data.reason : undefined);
+  const e164 = phone.e164;
+  await afterPrevious(e164);
+  const work = (async () => {
+    const { lead } = await findOrCreateLead(e164, {}, "handoff");
+    await handOffToHuman(lead.id, reason, note);
+  })();
+  chain(e164, work);
+  track(work, "handoff");
+  res.json({ ok: true, reason, next: "tell the buyer a property expert will reply in this chat soon, then stop replying" });
 });
 
 const repAckSchema = z.object({

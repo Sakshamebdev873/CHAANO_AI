@@ -50,7 +50,8 @@ export const EVENT_TEXT: Record<string, string> = {
   "kipps.workflow.failed": "Kipps workflow push failed",
   "kipps.skipped": "Not sent to Kipps",
   "qual.saved": "WhatsApp agent saved the answers",
-  "escalation.opened": "Hot: card for the rep, timer started",
+  "escalation.opened": "Card for the rep, timer started",
+  "human.handoff": "Agent handed the chat to a person",
   "escalation.no_rep": "Hot, but no rep is set up",
   "escalation.acked": "Rep called the buyer",
   "escalation.timeout": "Rep did not confirm in time",
@@ -84,6 +85,7 @@ export function eventDetail(e: LeadDetail["events"][number]): string {
   if (e.type.startsWith("template.") && p.kind && !p.message) return String(p.kind).replace(/_/g, " ");
   if (e.type === "card.undelivered" && p.message) return String(p.message);
   if (e.type.startsWith("escalation.") && p.rep) return String(p.rep);
+  if (e.type === "human.handoff") return [String(p.reason ?? "").replace(/_/g, " "), p.note].filter(Boolean).map(String).join(" · ");
   if (e.type === "call.failed") return [p.body ?? p.message, p.via].filter(Boolean).map(String).join(" · ");
   if (e.type.endsWith(".failed") && p.message) return String(p.message);
   return "";

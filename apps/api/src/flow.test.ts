@@ -152,6 +152,29 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
     expect(esc.ackedAt).not.toBeNull();
   });
 
+  it("handoff: new buyer gets a lead, a timeline event and a rep card with the reason; OPTOUT gets no card", async () => {
+    const res = await request(app).post("/hooks/kipps/handoff").set(HOOK).send({ phone: "98123 40009", reason: "rate kam karo" });
+    await drain();
+    expect(res.body).toMatchObject({ ok: true, reason: "negotiation" });
+    const lead = await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340009" }, include: { events: true, escalations: true } });
+    expect(lead.events.map((e) => e.type)).toEqual(expect.arrayContaining(["lead.created", "human.handoff", "escalation.opened"]));
+    expect(lead.escalations).toHaveLength(1);
+    const card = lead.events.find((e) => e.type === "card.logged")?.payload as { card?: { why?: string } } | undefined;
+    expect(card?.card?.why).toBe("Buyer wants to negotiate price: rate kam karo");
+
+    // A second handoff for the same buyer keeps the open escalation.
+    await request(app).post("/hooks/kipps/handoff").set(HOOK).send({ phone: "9812340009", reason: "asked_human" });
+    await drain();
+    expect(await prisma.escalation.count({ where: { leadId: lead.id } })).toBe(1);
+
+    await save({ phone: "9812340010", notes: "STOP" });
+    await request(app).post("/hooks/kipps/handoff").set(HOOK).send({ phone: "9812340010", reason: "angry" });
+    await drain();
+    expect(await prisma.escalation.count({ where: { lead: { phone: "+919812340010" } } })).toBe(0);
+
+    expect((await request(app).post("/hooks/kipps/handoff").set(HOOK).send({ phone: "12" })).status).toBe(422);
+  });
+
   it("web ack: signed token works, a forged one does not", async () => {
     await save(HOT);
     const esc = await prisma.escalation.findFirstOrThrow();
