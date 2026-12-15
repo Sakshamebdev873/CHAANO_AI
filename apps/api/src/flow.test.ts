@@ -59,7 +59,7 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
   });
 
   it("hot buyer: two Qualification rows, VISIT_BOOKED, escalation for the primary rep, card logged", async () => {
-    await request(app).post("/api/leads").send({ phone: "9812340001", source: "99acres", consent: true });
+    await request(app).post("/api/leads").set(SERVER).send({ phone: "9812340001", source: "99acres", consent: true });
     await drain();
 
     const t0 = Date.now();
@@ -210,9 +210,9 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
   });
 
   it("GET /api/stats/funnel counts the funnel", async () => {
-    await request(app).post("/api/leads").send({ phone: "9812340001", source: "99acres" });
-    await request(app).post("/api/leads").send({ phone: "9812340001", source: "magicbricks" });
-    await request(app).post("/api/leads").send({ phone: "9999999999", source: "meta" });
+    await request(app).post("/api/leads").set(SERVER).send({ phone: "9812340001", source: "99acres" });
+    await request(app).post("/api/leads").set(SERVER).send({ phone: "9812340001", source: "magicbricks" });
+    await request(app).post("/api/leads").set(SERVER).send({ phone: "9999999999", source: "meta" });
     await save(HOT);
 
     const res = await request(app).get("/api/stats/funnel").set(SERVER);
