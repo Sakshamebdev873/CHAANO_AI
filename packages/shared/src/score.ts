@@ -274,6 +274,8 @@ export function whyHot(result: ScoreResult): string {
 // ---------------------------------------------------------------------------------------------
 
 const lower = (raw: string | null | undefined) => (raw ?? "").toLowerCase().trim();
+/** Lower-cased, with the Devanagari words the parsers know turned into Roman (voice STT writes Hindi in Devanagari). */
+const roman = (raw: string | null | undefined) => romanizeHindi(lower(raw).slice(0, 500));
 
 export function parseTimeline(raw: string | number | null | undefined): number | "browsing" | undefined {
   if (raw === null || raw === undefined || raw === "") return undefined;
@@ -301,7 +303,7 @@ export function parseTimeline(raw: string | number | null | undefined): number |
 }
 
 export function parseFinancing(raw: string | null | undefined): Financing | undefined {
-  const t = lower(raw);
+  const t = roman(raw);
   if (!t) return undefined;
   const negated = /\b(not|nahi|nahin|no)\s+(yet\s+)?(been\s+)?(pre.?approv|sanction)|(pre.?approv|sanction)\w*\s+(nahi|nahin|not)\b/.test(t);
   if (/pre.?approv|sanction/.test(t) && !negated) return "pre_approved";
@@ -311,7 +313,7 @@ export function parseFinancing(raw: string | null | undefined): Financing | unde
 }
 
 export function parseDecisionMaker(raw: string | null | undefined): DecisionMaker | undefined {
-  const t = lower(raw);
+  const t = roman(raw);
   if (!t) return undefined;
   if (/someone.?else|kisi aur|for (my )?(son|daughter|brother|parents|friend)|(bhai|beta|beti|papa|mummy|dost) ke liye/.test(t)) return "someone_else";
   if (/together|saath|dono|both|joint.?present/.test(t)) return "joint_present";
@@ -356,7 +358,7 @@ export const PAYS_RENT =
 
 /**
  * STOP in any form ends all contact. "don't contact me" counts; "don't contact me on weekends" is a preference, not a STOP.
- * Devanagari is matched as is: romanizeHindi only knows numbers and timeline words.
+ * Devanagari STOP phrases are matched as is, before the text is romanized.
  */
 const OPTOUT =
   /^stop\b(?! (by|at|in|for|over)\b)|please stop|stop (messag|texting|sending|calling|contact)|unsubscribe|opt.?out|message (mat|na) (karo|bhejo)|\bmat bhejo\b|\bband karo\b|don'?t (message|contact|call|text|whatsapp)( me)?( again| anymore| please)*\s*([.!,]|$)|मत भेजो|मैसेज मत|बंद करो/;
@@ -383,8 +385,10 @@ const ABROAD = /\bnri\b|abroad|videsh|overseas|dubai|\busa?\b|\buk\b|canada|sing
  * Order matters: STOP beats everything, broker beats rent ("broker hoon, rent pe chahiye").
  */
 export function detectDisqualifier(text: string | null | undefined): Disqualifier | undefined {
-  const t = lower(text);
-  if (!t) return undefined;
+  const raw = lower(text);
+  if (!raw) return undefined;
+  if (OPTOUT.test(raw)) return "optout";
+  const t = roman(raw);
   if (OPTOUT.test(t)) return "optout";
   if (said(/broker|channel partner|\bcp\b|property (agent|dealer)|dealer hoon|agent hoon|real estate agent/, t)) return "broker";
   if (said(/competitor/, t)) return "competitor";

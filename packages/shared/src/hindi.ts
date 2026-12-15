@@ -67,6 +67,74 @@ const WORDS = (
   ["अस्सी", "80"],
   ["नब्बे", "90"],
   ["सौ", "100"],
+  // Who decides, loan, broker/rent/shop: the words the decision, financing and disqualifier parsers look for.
+  ["नहीं", "nahi"],
+  ["नही", "nahi"],
+  ["हूँ", "hoon"],
+  ["हूं", "hoon"],
+  ["मैं", "main"],
+  ["खुद के", "khud ke"],
+  ["खुद", "khud"],
+  ["अकेले", "akela"],
+  ["अकेला", "akela"],
+  ["साथ", "saath"],
+  ["दोनों", "dono"],
+  ["पत्नी", "patni"],
+  ["वाइफ", "wife"],
+  ["पति", "pati"],
+  ["हस्बैंड", "husband"],
+  ["परिवार", "family"],
+  ["फैमिली", "family"],
+  ["घरवाले", "ghar wale"],
+  ["घर वाले", "ghar wale"],
+  ["माता-पिता", "parents"],
+  ["मम्मी", "mummy"],
+  ["पापा", "papa"],
+  ["बेटे", "beta"],
+  ["बेटा", "beta"],
+  ["बेटी", "beti"],
+  ["भाई", "bhai"],
+  ["दोस्त", "dost"],
+  ["के लिए", "ke liye"],
+  ["डिसाइड", "decide"],
+  ["फैसला", "decide"],
+  ["करेंगे", "karenge"],
+  ["करेगी", "karegi"],
+  ["करेगा", "karega"],
+  ["करूँगा", "karunga"],
+  ["करूंगा", "karunga"],
+  ["लोन", "loan"],
+  ["प्री-अप्रूव्ड", "pre-approved"],
+  ["प्री", "pre"],
+  ["अप्रूव्ड", "approved"],
+  ["अप्रूव", "approve"],
+  ["सैंक्शन", "sanction"],
+  ["मंज़ूर", "sanction"],
+  ["मंजूर", "sanction"],
+  ["सेविंग्स", "savings"],
+  ["कैश", "cash"],
+  ["चेक", "check"],
+  ["बैंक", "bank"],
+  ["प्रोसेस", "process"],
+  ["ब्रोकर", "broker"],
+  ["दलाल", "broker"],
+  ["एजेंट", "agent"],
+  ["डीलर", "dealer"],
+  ["चैनल पार्टनर", "channel partner"],
+  ["किराए", "kiraye"],
+  ["किराये", "kiraye"],
+  ["रेंट", "rent"],
+  ["लीज़", "lease"],
+  ["लीज", "lease"],
+  ["पे", "pe"],
+  ["पर", "par"],
+  ["रहता", "reh"],
+  ["रहते", "reh"],
+  ["रहती", "reh"],
+  ["दुकान", "dukaan"],
+  ["शोरूम", "showroom"],
+  ["कमर्शियल", "commercial"],
+  ["चाहिए", "chahiye"],
   ] satisfies [string, string][]
 ).sort((a, b) => b[0].length - a[0].length);
 
@@ -84,7 +152,10 @@ function fractions(text: string): string {
     .replace(/\b(dhai|dhaai)\b/g, "2.5");
 }
 
-/** Devanagari numbers, units and timeline words → Roman Hinglish. Roman text passes through (fractions still read). */
+/**
+ * Devanagari numbers, units, timeline words and the decision / loan / broker / rent words → Roman Hinglish.
+ * Roman text passes through (fractions still read).
+ */
 export function romanizeHindi(raw: string): string {
   let text = raw.replace(/[०-९]/g, (d) => String(DIGITS.indexOf(d)));
   if (/[ऀ-ॿ]/.test(text)) {

@@ -171,6 +171,44 @@ describe("personas (Phase 4 exit + edge cases)", () => {
     expect(nextDay.signals.find((s) => s.key === "engagement")?.points).toBe(1);
   });
 
+  it.each([
+    ["मैं ब्रोकर हूँ", "broker"],
+    ["मैं एजेंट हूं", "broker"],
+    ["दलाल हूँ", "broker"],
+    ["ब्रोकर नहीं हूँ, खुद के लिए चाहिए", undefined],
+    ["किराए पे चाहिए", "rent"],
+    ["अभी किराए पे रहता हूँ, अपना घर लेना है", undefined],
+    ["दुकान चाहिए", "commercial"],
+    ["मैसेज मत भेजो", "optout"],
+  ])("voice STT in Devanagari: disqualifier %j → %s", (text, want) => {
+    expect(detectDisqualifier(text)).toBe(want);
+  });
+
+  it.each([
+    ["लोन प्री-अप्रूव्ड है", "pre_approved"],
+    ["लोन मंजूर हो गया है", "pre_approved"],
+    ["खुद के पैसे से, लोन नहीं", "own_funds"],
+    ["बैंक से बात चल रही है", "checking"],
+  ])("voice STT in Devanagari: financing %j → %s", (text, want) => {
+    expect(parseFinancing(text)).toBe(want);
+  });
+
+  it.each([
+    ["मैं खुद डिसाइड करूँगा", "self"],
+    ["पत्नी के साथ आएंगे", "joint_present"],
+    ["घरवाले फैसला करेंगे", "joint_absent"],
+    ["बेटे के लिए ले रहे हैं", "someone_else"],
+  ])("voice STT in Devanagari: decision maker %j → %s", (text, want) => {
+    expect(parseDecisionMaker(text)).toBe(want);
+  });
+
+  it("a whole Devanagari voice save scores like the Hinglish one", () => {
+    const hi = qualify({ budget: "अस्सी लाख", timeline: "दो महीने में", loan_status: "लोन मंजूर हो गया है", decision_maker: "मैं खुद डिसाइड करूँगा", visit_slot: "Sat 11am" });
+    const en = qualify({ budget: "80 lakh", timeline: "2 mahine", loan_status: "loan sanction ho gaya", decision_maker: "main khud decide karunga", visit_slot: "Sat 11am" });
+    expect(hi.score).toBe(en.score);
+    expect(hi.tier).toBe("HOT");
+  });
+
   it("LLM filler values count as missing", () => {
     const q = qualificationPayloadSchema.parse({ phone: "9812345678", budget: "null", bhk: "N/A", timeline: "" });
     expect(q.budget).toBeUndefined();
