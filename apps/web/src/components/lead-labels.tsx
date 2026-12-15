@@ -16,15 +16,14 @@ export const JUNK_TEXT: Record<string, string> = {
   "agent:optout": "Said STOP",
 };
 
+/** Tier pill (layout B): Hot solid, Warm outlined, Junk coral, the rest muted. No tier yet reads "New". */
 export function TierBadge({ tier }: { tier: string | null }) {
-  if (!tier) return <span className="text-faint">New</span>;
-  const style =
-    tier === "HOT"
-      ? "bg-ink text-paper"
-      : tier === "WARM"
-        ? "border border-ink"
-        : tier === "JUNK"
-          ? "border border-stop/40 text-stop"
-          : "border border-line text-soft";
-  return <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-medium ${style}`}>{TIER_LABEL[tier] ?? tier}</span>;
+  if (!tier) return <span className="dash-t">New</span>;
+  return <span className={`dash-t dash-t-${tier}`}>{TIER_LABEL[tier] ?? tier}</span>;
+}
+
+/** Why a lead is where it is: the Hot reason, or the junk reason in plain words. */
+export function whyText(lead: { tier: string | null; whyHot: string | null; junkReason: string | null }): string {
+  if (lead.junkReason && (lead.tier === "JUNK" || !lead.whyHot)) return JUNK_TEXT[lead.junkReason] ?? lead.junkReason;
+  return lead.whyHot ?? "";
 }

@@ -11,7 +11,18 @@ const REJECT_TEXT: Record<string, string> = {
   empty: "no phone number",
 };
 
-export function UploadPanel() {
+/** The numbers of the newest stored upload, shown until a new upload replaces them. */
+export interface LastUpload {
+  file: string;
+  at: string;
+  rows?: number;
+  created?: number;
+  merged?: number;
+  junk?: number;
+}
+
+/** Drop strip + "Last upload" cells (B). The cells show this session's upload, else the newest stored one. */
+export function UploadPanel({ last }: { last: LastUpload | null }) {
   const fileId = useId();
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -50,7 +61,7 @@ export function UploadPanel() {
       // Same-origin route: the login cookie goes along, and the server adds the API secret.
       const res = await apiFetch<UploadSummary>("/api/admin/upload", { method: "POST", body }, "");
       setSummary(res);
-      router.refresh(); // reload the leads table below
+      router.refresh(); // reload Past uploads below
       toast.success(`List uploaded: ${plural(res.uniquePhones, "lead", "leads")}`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
@@ -60,126 +71,121 @@ export function UploadPanel() {
     }
   };
 
+  const shown: LastUpload | null = summary
+    ? { file: summary.file, at: "just now", rows: summary.rows, created: summary.created, merged: summary.merged, junk: summary.junk }
+    : last;
+  const cells: [string, number | undefined][] = [
+    ["Rows", shown?.rows],
+    ["New leads", shown?.created],
+    ["Merged", shown?.merged],
+    ["Junk", shown?.junk],
+  ];
+
   return (
-    <div className="mt-8 grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] lg:gap-16">
-      <div>
-        <label
-          htmlFor={fileId}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragging(false);
-            pick(e.dataTransfer.files[0]);
-          }}
-          className={`flex min-h-40 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed px-6 py-10 text-center transition-colors ${
-            dragging ? "border-ink bg-chip" : "border-ink/25 hover:border-ink/50"
-          }`}
-        >
-          {file ? (
-            <>
-              <span className="font-medium">{file.name}</span>
-              <span className="mt-1 text-sm text-soft">{(file.size / 1024).toFixed(0)} KB. Click to choose another file.</span>
-            </>
-          ) : (
-            <>
-              <span className="font-medium">Drop a .xlsx or .csv file here, or click to choose one</span>
-              <span className="mt-1 text-sm text-soft">Needs a phone or mobile column. Up to 2,000 rows.</span>
-            </>
-          )}
-          <input
-            id={fileId}
-            type="file"
-            accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            className="sr-only"
-            onChange={(e) => pick(e.target.files?.[0])}
-          />
-        </label>
-
-        <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-lg bg-chip p-4">
-          <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 size-4 accent-ink" />
-          <span className="leading-snug">
-            Everyone in this file agreed to get WhatsApp messages
-            <span className="mt-1 block text-sm text-soft">
-              Leave this off for bought portal lists. Rows with a &ldquo;consent: yes&rdquo; column still count.
-            </span>
-          </span>
-        </label>
-
-        <div className="mt-5">
-          <button
-            type="button"
-            onClick={upload}
-            disabled={busy}
-            className="rounded-full bg-ink px-7 py-3 font-medium text-paper transition-opacity hover:opacity-85 disabled:opacity-50"
+    <>
+      <section className="dash-c dash-in" aria-label="Upload a list">
+        <div className="flex flex-wrap items-stretch gap-3 p-3">
+          <label
+            htmlFor={fileId}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              pick(e.dataTransfer.files[0]);
+            }}
+            className={`flex min-h-16 min-w-[260px] flex-1 cursor-pointer items-center gap-3 rounded-[10px] border border-dashed px-4 py-3 transition-colors ${
+              dragging ? "border-ink bg-chip" : "border-white/20 hover:border-white/40"
+            }`}
           >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true" className="flex-none text-soft">
+              <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />
+            </svg>
+            {file ? (
+              <span className="min-w-0">
+                <span className="block truncate font-medium">{file.name}</span>
+                <span className="block text-[12.5px] text-faint">{(file.size / 1024).toFixed(0)} KB · click to choose another</span>
+              </span>
+            ) : (
+              <span className="min-w-0">
+                <span className="block font-medium">Drop a .xlsx or .csv file, or click to choose</span>
+                <span className="block text-[12.5px] text-faint">Needs a phone or mobile column. Up to 2,000 rows.</span>
+              </span>
+            )}
+            <input
+              id={fileId}
+              type="file"
+              accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              className="sr-only"
+              onChange={(e) => pick(e.target.files?.[0])}
+            />
+          </label>
+
+          <label className="flex max-w-[340px] cursor-pointer items-start gap-2.5 rounded-[10px] border border-line px-3.5 py-3 text-[13px]">
+            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 size-4 flex-none accent-[#9fe0b8]" />
+            <span className="leading-snug">
+              Everyone in this file agreed to WhatsApp messages
+              <span className="mt-0.5 block text-[12px] text-faint">Leave off for bought portal lists. A &ldquo;consent: yes&rdquo; column still counts.</span>
+            </span>
+          </label>
+
+          <button type="button" onClick={upload} disabled={busy} className="dash-btn dash-btn-pri self-center">
             {busy ? "Uploading…" : "Upload list"}
           </button>
         </div>
         {error ? (
-          <p role="alert" className="mt-4 text-stop">
+          <p role="alert" className="border-t border-line px-4 py-2.5 text-[13px] dash-err">
             {error}{" "}
             {loggedOut ? (
-              <Link href="/login?next=/dashboard" className="underline underline-offset-4">
+              <Link href="/login?next=/dashboard/uploads" className="underline underline-offset-4">
                 Log in
               </Link>
             ) : null}
           </p>
         ) : null}
-      </div>
+      </section>
 
-      <aside className="lg:border-l lg:border-line lg:pl-12" aria-live="polite">
-        {summary ? <UploadFunnel summary={summary} /> : <p className="text-sm text-faint">The upload result shows here: how many rows came in and how many are left after each check.</p>}
-      </aside>
-    </div>
+      <section className="dash-c" aria-labelledby="last-t" aria-live="polite">
+        <div className="dash-c-h">
+          <h2 id="last-t" className="dash-h2">
+            Last upload
+          </h2>
+          <span className="dash-note">{shown ? `${shown.file} · ${shown.at}` : "Nothing uploaded yet"}</span>
+        </div>
+        <div className="dash-kpis">
+          {cells.map(([label, n]) => (
+            <div key={label} className="dash-kpi">
+              <p className="dash-label">{label}</p>
+              <b className={label === "Junk" && n ? "dash-err" : undefined}>{n == null ? "–" : n.toLocaleString("en-IN")}</b>
+            </div>
+          ))}
+        </div>
+        {summary ? <UploadNotes summary={summary} /> : null}
+      </section>
+    </>
   );
 }
 
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en-IN")} ${n === 1 ? one : many}`;
 
-function UploadFunnel({ summary }: { summary: UploadSummary }) {
-  const valid = summary.rows - summary.rejected.length;
-  const notJunk = summary.uniquePhones - summary.junk;
-  const stages = [
-    { n: summary.rows, label: "rows in the file" },
-    { n: valid, label: "with a valid mobile number" },
-    { n: summary.uniquePhones, label: "different people after merging repeats" },
-    { n: notJunk, label: "not junk" },
-    { n: summary.kippsQueued, label: "queued for the WhatsApp agent" },
-  ];
-  const max = Math.max(summary.rows, 1);
-
+function UploadNotes({ summary }: { summary: UploadSummary }) {
+  const held = summary.uniquePhones - summary.junk - summary.kippsQueued;
   return (
-    <div>
-      <h3 className="text-sm font-medium text-soft">{summary.file}</h3>
-      <ol className="mt-5 space-y-4">
-        {stages.map((s, i) => (
-          <li key={s.label} className="step-reveal" style={{ animationDelay: `${i * 110}ms` }}>
-            <div className="flex items-baseline gap-3">
-              <span className="font-display text-3xl leading-none tabular-nums">{s.n.toLocaleString("en-IN")}</span>
-              <span className="text-soft">{s.label}</span>
-            </div>
-            <div className="mt-2 h-1 rounded-full bg-chip">
-              <div className="h-1 rounded-full bg-ink" style={{ width: `${(s.n / max) * 100}%` }} />
-            </div>
-          </li>
-        ))}
-      </ol>
-      <p className="mt-6 text-sm leading-relaxed text-soft">
-        {summary.created} new, {summary.merged} merged with leads you already had
-        {summary.duplicatesInFile ? `, ${plural(summary.duplicatesInFile, "repeat row", "repeat rows")} inside the file` : ""}.
-        {summary.uniquePhones - summary.junk - summary.kippsQueued > 0
-          ? ` ${plural(summary.uniquePhones - summary.junk - summary.kippsQueued, "lead", "leads")} held back for missing WhatsApp opt-in.`
-          : ""}
+    <div className="border-t border-line px-4 py-3 text-[13px] text-soft">
+      <p>
+        {plural(summary.uniquePhones, "different person", "different people")} after merging
+        {summary.duplicatesInFile ? ` ${plural(summary.duplicatesInFile, "repeat row", "repeat rows")} inside the file` : " repeats"}.{" "}
+        {plural(summary.kippsQueued, "lead", "leads")} queued for the WhatsApp agent
+        {held > 0 ? `, ${plural(held, "lead", "leads")} held back for missing WhatsApp opt-in` : ""}.
         {summary.fileStored ? " Original file saved privately." : " Original file not saved (storage is off)."}
       </p>
       {summary.rejected.length ? (
-        <details className="mt-4 text-sm">
-          <summary className="cursor-pointer font-medium">{plural(summary.rejected.length, "row", "rows")} skipped</summary>
-          <ul className="mt-2 space-y-1 text-soft">
+        <details className="mt-2">
+          <summary className="cursor-pointer font-medium text-ink">{plural(summary.rejected.length, "row", "rows")} skipped</summary>
+          <ul className="mt-1.5 grid gap-0.5">
             {summary.rejected.slice(0, 20).map((r) => (
               <li key={r.row}>
                 Row {r.row}: {REJECT_TEXT[r.reason] ?? r.reason}

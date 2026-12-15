@@ -4,6 +4,7 @@ import { rateLimit } from "express-rate-limit";
 import multer from "multer";
 import { z } from "zod";
 import type { Prisma } from "../generated/prisma/client.js";
+import { toCsv } from "../lib/csv.js";
 import { mapLimit } from "../lib/mapLimit.js";
 import { prisma } from "../lib/prisma.js";
 import { requireServer } from "../middleware/auth.js";
@@ -121,32 +122,71 @@ leadsRouter.post("/api/leads/upload", requireServer, upload.single("file"), asyn
   });
 });
 
-const listQuery = z.object({
+const filterQuery = z.object({
   tier: z.enum(["HOT", "WARM", "COLD", "UNKNOWN", "JUNK"]).optional(),
   stage: z.enum(["NEW", "CONTACTED", "QUALIFYING", "HOT_HANDED_OFF", "VISIT_BOOKED", "WARM", "COLD", "JUNK", "OPTOUT"]).optional(),
   q: z.string().trim().max(80).optional(),
   simulated: z.enum(["true", "false"]).optional(),
+  source: z.string().trim().toLowerCase().max(40).optional(),
+});
+const listQuery = filterQuery.extend({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   cursor: z.string().optional(),
 });
 
-leadsRouter.get("/api/leads", requireServer, async (req, res) => {
-  const { tier, stage, q, simulated, limit, cursor } = listQuery.parse(req.query);
-  const where: Prisma.LeadWhereInput = {
+/** The same filters for the list, its total and the CSV export. */
+export function leadListWhere(f: z.infer<typeof filterQuery>): Prisma.LeadWhereInput {
+  const { tier, stage, q, simulated, source } = f;
+  return {
     ...(tier ? { tier } : {}),
     ...(stage ? { stage } : {}),
     ...(simulated ? { isSimulated: simulated === "true" } : {}),
+    ...(source ? { sources: { has: source } } : {}),
     ...(q ? { OR: [{ phone: { contains: q } }, { firstName: { contains: q, mode: "insensitive" } }, { project: { contains: q, mode: "insensitive" } }] } : {}),
   };
-  const leads = await prisma.lead.findMany({
-    where,
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: limit + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-  });
+}
+
+leadsRouter.get("/api/leads", requireServer, async (req, res) => {
+  const { limit, cursor, ...filters } = listQuery.parse(req.query);
+  const where = leadListWhere(filters);
+  const [leads, total] = await Promise.all([
+    prisma.lead.findMany({
+      where,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: limit + 1,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    }),
+    prisma.lead.count({ where }),
+  ]);
   const hasMore = leads.length > limit;
   const page = hasMore ? leads.slice(0, limit) : leads;
-  res.json({ leads: page, nextCursor: hasMore ? page.at(-1)?.id : null });
+  res.json({ leads: page, nextCursor: hasMore ? page.at(-1)?.id : null, total });
+});
+
+const EXPORT_MAX = 5000;
+const EXPORT_HEADER = ["Name", "Phone", "Wants", "Project", "Budget", "Sources", "Tier", "Score", "Stage", "Why", "Came in"];
+
+/** CSV of the filtered leads, newest first, at most 5,000 rows. Registered before /api/leads/:id. */
+leadsRouter.get("/api/leads/export", requireServer, async (req, res) => {
+  const where = leadListWhere(filterQuery.parse(req.query));
+  const leads = await prisma.lead.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: EXPORT_MAX });
+  const rows = leads.map((l) => [
+    l.firstName,
+    l.phone,
+    [l.bhk, l.location].filter(Boolean).join(" · "),
+    l.project,
+    l.budget,
+    l.sources.join("; "),
+    l.tier,
+    l.leadScore,
+    l.stage,
+    l.whyHot ?? l.junkReason,
+    l.createdAt.toISOString(),
+  ]);
+  const day = new Date().toISOString().slice(0, 10);
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="chhaano-leads-${day}.csv"`);
+  res.send(toCsv(EXPORT_HEADER, rows));
 });
 
 leadsRouter.get("/api/leads/:id", requireServer, async (req, res) => {

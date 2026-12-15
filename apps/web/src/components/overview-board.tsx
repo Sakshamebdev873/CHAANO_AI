@@ -3,27 +3,24 @@
 import Link from "next/link";
 import { useState } from "react";
 import type { EscalationRow, FunnelStats, Scope } from "@/lib/api";
-import { dueText, nf, usePoll } from "@/lib/use-poll";
+import { timeLeft } from "@/lib/time-left";
+import { nf, useNow, usePoll } from "@/lib/use-poll";
 import { JUNK_TEXT } from "./lead-labels";
 
 const SCOPES: [Scope, string][] = [
-  ["all", "All leads"],
+  ["all", "All"],
   ["real", "Real"],
-  ["simulated", "Simulated 500"],
+  ["simulated", "Simulated"],
 ];
+
+/** A source whose junk share is at or above this is flagged in the Sources table. */
+export const JUNK_FLAG = 0.35;
 
 export function ScopeToggle({ scope, onChange }: { scope: Scope; onChange: (s: Scope) => void }) {
   return (
-    <div role="radiogroup" aria-label="Which leads" className="inline-flex rounded-full border border-line p-1 text-sm">
+    <div role="radiogroup" aria-label="Which leads" className="dash-seg">
       {SCOPES.map(([value, label]) => (
-        <button
-          key={value}
-          type="button"
-          role="radio"
-          aria-checked={scope === value}
-          onClick={() => onChange(value)}
-          className={`rounded-full px-4 py-1.5 transition-colors ${scope === value ? "bg-ink text-paper" : "text-soft hover:text-ink"}`}
-        >
+        <button key={value} type="button" role="radio" aria-checked={scope === value} onClick={() => onChange(value)}>
           {label}
         </button>
       ))}
@@ -31,163 +28,204 @@ export function ScopeToggle({ scope, onChange }: { scope: Scope; onChange: (s: S
   );
 }
 
-/** The Overview page: today's funnel, who needs a call, and where the leads and the junk came from. */
+const pct = (part: number, whole: number) => (whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : "–");
+
+/** The Overview page (B): KPI strip, who needs a call now, the funnel, sources and junk. */
 export function OverviewBoard() {
   const [scope, setScope] = useState<Scope>("all");
   const stats = usePoll<FunnelStats>(`/api/admin/stats?scope=${scope}`);
   const esc = usePoll<{ escalations: EscalationRow[] }>("/api/admin/escalations", 5000);
+  const now = useNow();
 
   const s = stats.data;
-  const enquiries = s?.funnel.find((f) => f.key === "enquiries")?.value ?? 0;
-  const hot = s?.tiers.HOT ?? 0;
+  const v = (key: string) => s?.funnel.find((f) => f.key === key)?.value ?? 0;
+  const enquiries = v("enquiries");
   const top = Math.max(1, enquiries);
   const last = (s?.funnel.length ?? 0) - 1;
   const calls = esc.data?.escalations ?? [];
   const median = s?.escalations.medianAckMinutes;
 
   const kpis: [string, string, string][] = [
-    ["Enquiries in", s ? nf.format(enquiries) : "–", s ? `${nf.format(s.duplicatesMerged)} repeats merged` : " "],
-    ["Hot, sent to reps", s ? nf.format(hot) : "–", s && enquiries ? `${((hot / enquiries) * 100).toFixed(1)}% of enquiries` : " "],
-    ["Site visits booked", s ? nf.format(s.visitsBooked) : "–", s ? `${nf.format(s.optedOut)} opted out` : " "],
-    ["Median time to call", median != null ? `${median} min` : "–", s ? `${s.escalations.pending} waiting · ${s.escalations.escalated} with backup` : " "],
+    ["Enquiries in", s ? nf.format(enquiries) : "–", s ? `${nf.format(s.duplicatesMerged)} repeats merged` : ""],
+    ["Hot, sent to reps", s ? nf.format(s.tiers.HOT) : "–", s ? `${pct(s.tiers.HOT, enquiries)} of enquiries` : ""],
+    ["Junk removed", s ? nf.format(s.tiers.JUNK) : "–", s ? "before any call" : ""],
+    ["Site visits booked", s ? nf.format(s.visitsBooked) : "–", s ? `${nf.format(s.optedOut)} opted out` : ""],
+    ["Median time to call", median != null ? `${median} min` : "–", s ? `${nf.format(s.escalations.pending)} waiting · ${nf.format(s.escalations.escalated)} with backup` : ""],
   ];
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <ScopeToggle scope={scope} onChange={setScope} />
-        <p className="text-sm text-faint" aria-live="polite">
-          {stats.error ? <span className="text-stop">{stats.error}</span> : s ? "Live · updates every 3 sec" : "Loading…"}
+        <p className="dash-note" aria-live="polite">
+          {stats.error ? <span className="dash-err">{stats.error}</span> : s ? `Updated ${new Date(s.updatedAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" })}` : "Loading…"}
         </p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="dash-c dash-kpis dash-in" aria-label="Key numbers">
         {kpis.map(([label, value, note]) => (
-          <div key={label} className="dash-panel !p-5">
-            <p className="text-sm text-soft">{label}</p>
-            <p className="mt-2 font-display text-4xl leading-none tabular-nums">{value}</p>
-            <p className="mt-3 text-sm text-soft">{note}</p>
+          <div key={label} className="dash-kpi">
+            <p className="dash-label">{label}</p>
+            <b>{value}</b>
+            <span>{note || " "}</span>
           </div>
         ))}
-      </div>
+      </section>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-        <section className="dash-panel" aria-labelledby="funnel-t">
-          <div className="flex items-baseline justify-between gap-4">
-            <h2 id="funnel-t" className="text-xl font-medium tracking-tight">
-              Enquiries in → buyers for the rep
+      <div className="dash-grid lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <section className="dash-c" aria-labelledby="calls-t">
+          <div className="dash-c-h">
+            <h2 id="calls-t" className="dash-h2">
+              Needs a call now
             </h2>
-          </div>
-          <div className="mt-6 grid items-center gap-8 md:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]">
-            <div>
-              <p className="font-display text-7xl leading-[0.95] tabular-nums">
-                {nf.format(enquiries)}
-                <br />
-                <span className="text-faint">→</span> {nf.format(hot)}
-              </p>
-              <p className="mt-4 text-sm leading-relaxed text-soft">
-                {s ? `${nf.format(s.duplicatesMerged)} repeats merged and ${nf.format(s.tiers.JUNK)} junk removed before anyone picked up a phone.` : " "}
-                {scope !== "real" && s && enquiries > 0 ? " Simulated leads are synthetic, scored with the same rubric." : ""}
-              </p>
-            </div>
-            <ol className="space-y-3 text-sm" aria-label="Funnel">
-              {(s?.funnel ?? []).map((step, i) => (
-                <li key={step.key}>
-                  <div className="flex justify-between gap-4">
-                    <span className={i === last ? "font-medium" : "text-soft"}>{step.label}</span>
-                    <span className="tabular-nums">{nf.format(step.value)}</span>
-                  </div>
-                  <div className="mt-1.5 h-2 rounded-full bg-chip" aria-hidden>
-                    <div
-                      className={`h-2 rounded-full transition-[width] duration-700 ${i === last ? "bg-ink" : "bg-ink/35"}`}
-                      style={{ width: `${Math.max(step.value > 0 ? 1.5 : 0, (step.value / top) * 100)}%` }}
-                    />
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </div>
-        </section>
-
-        <section className="dash-panel flex flex-col gap-3" aria-labelledby="calls-t">
-          <div className="flex items-baseline justify-between">
-            <h2 id="calls-t" className="text-xl font-medium tracking-tight">
-              Needs a call <em>now</em>
-            </h2>
-            <Link href="/dashboard/queue" className="text-sm text-soft hover:text-ink">
-              Call queue →
-            </Link>
+            <Link href="/dashboard/queue">Open call queue →</Link>
           </div>
           {calls.length === 0 ? (
-            <p className="text-sm text-soft">{esc.data ? "Nobody is waiting. Every Hot lead has had a call." : "Loading…"}</p>
+            <p className="dash-empty">{esc.error ? <span className="dash-err">{esc.error}</span> : esc.data ? "Nobody is waiting. Every Hot lead has had a call." : "Loading…"}</p>
           ) : (
-            calls.slice(0, 4).map((c) => {
-              const due = dueText(c.dueAt);
-              return (
-                <Link
-                  key={c.id}
-                  href={`/dashboard/queue?lead=${c.lead.id}`}
-                  className={`flex items-center gap-3 rounded-2xl border px-4 py-3 transition-colors hover:bg-chip ${c.status === "ESCALATED" || due.late ? "border-stop/45" : "border-line"}`}
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium">{c.lead.firstName ?? "No name"}</span>
-                    <span className="block truncate text-sm text-soft">{c.lead.whyHot ?? `Score ${c.lead.leadScore ?? "–"}`}</span>
-                  </span>
-                  <span className="text-right text-sm">
-                    <span className={`block ${due.late ? "text-stop" : ""}`}>{due.text}</span>
-                    <span className="block text-soft">
-                      {c.rep.name}
-                      {c.rep.isBackup ? " (backup)" : ""}
-                    </span>
-                  </span>
-                </Link>
-              );
-            })
+            <div className="dash-scroll">
+              <table className="dash-tb min-w-[560px]">
+                <thead>
+                  <tr>
+                    <th>Buyer</th>
+                    <th>Why Hot</th>
+                    <th className="r">Score</th>
+                    <th>Rep</th>
+                    <th>Time left</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {calls.slice(0, 6).map((c) => {
+                    const t = timeLeft(c.createdAt, c.dueAt, now ?? Date.parse(c.createdAt));
+                    const late = t.late || c.status === "ESCALATED";
+                    return (
+                      <tr key={c.id} className={late ? "flag" : undefined}>
+                        <td className="nw">
+                          <Link href={`/dashboard/leads/${c.lead.id}`} className="row-link">
+                            {c.lead.firstName ?? "No name"}
+                          </Link>
+                        </td>
+                        <td className="soft max-w-[28ch] truncate">{c.lead.whyHot ?? ""}</td>
+                        <td className="r">{c.lead.leadScore ?? "–"}</td>
+                        <td className="nw">
+                          {c.rep.name}
+                          {c.rep.isBackup ? <span className="soft"> · backup</span> : null}
+                        </td>
+                        <td className="w-[130px]">
+                          <span className={`text-[12.5px] ${late ? "dash-err" : "soft"}`}>{c.status === "ESCALATED" ? "With backup" : t.text}</span>
+                          <span className={`dash-bar mt-1 ${late ? "late" : ""}`} aria-hidden>
+                            <i style={{ width: `${t.pct}%` }} />
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
+        </section>
+
+        <section className="dash-c" aria-labelledby="funnel-t">
+          <div className="dash-c-h">
+            <h2 id="funnel-t" className="dash-h2">
+              Funnel
+            </h2>
+            <span className="dash-note">Enquiries in → buyers for the rep</span>
+          </div>
+          <ol className="dash-c-b grid gap-3" aria-label="Funnel">
+            {(s?.funnel ?? []).map((step, i) => (
+              <li key={step.key}>
+                <div className="flex justify-between gap-4 text-[13px]">
+                  <span className={i === last ? "font-medium" : "text-soft"}>{step.label}</span>
+                  <span className="num">
+                    {nf.format(step.value)}
+                    <span className="ml-2 text-faint">{pct(step.value, enquiries)}</span>
+                  </span>
+                </div>
+                <span className={`dash-bar mt-1.5 ${i === last ? "" : "dim"}`} aria-hidden>
+                  <i style={{ width: `${Math.max(step.value > 0 ? 1.5 : 0, (step.value / top) * 100)}%` }} />
+                </span>
+              </li>
+            ))}
+            {!s ? <li className="text-faint">Loading…</li> : null}
+          </ol>
         </section>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section className="dash-panel" aria-labelledby="src-t">
-          <h2 id="src-t" className="text-xl font-medium tracking-tight">
-            Where leads came from
-          </h2>
-          <p className="mt-1 text-sm text-soft">By first source. Stop paying for the ones that only bring junk.</p>
-          <ul className="mt-5 space-y-3 text-sm">
-            {(s?.junkBySource ?? []).slice(0, 6).map((r) => {
-              const max = Math.max(1, ...(s?.junkBySource ?? []).map((x) => x.total));
-              return (
-                <li key={r.source}>
-                  <div className="flex justify-between gap-4">
-                    <span>{r.source}</span>
-                    <span className="text-soft tabular-nums">
-                      {nf.format(r.total)} · {nf.format(r.hot)} hot · {r.total ? Math.round((r.junk / r.total) * 100) : 0}% junk
-                    </span>
-                  </div>
-                  <div className="mt-1.5 h-1.5 rounded-full bg-chip" aria-hidden>
-                    <div className="h-1.5 rounded-full bg-ink/45" style={{ width: `${(r.total / max) * 100}%` }} />
-                  </div>
-                </li>
-              );
-            })}
-            {s && s.junkBySource.length === 0 ? <li className="text-soft">No leads yet.</li> : null}
-          </ul>
+      <div className="dash-grid lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <section className="dash-c" aria-labelledby="src-t">
+          <div className="dash-c-h">
+            <h2 id="src-t" className="dash-h2">
+              Sources
+            </h2>
+            <span className="dash-note">By first source. Flagged: {Math.round(JUNK_FLAG * 100)}% junk or more</span>
+          </div>
+          {s && s.junkBySource.length === 0 ? (
+            <p className="dash-empty">No leads yet.</p>
+          ) : (
+            <div className="dash-scroll">
+              <table className="dash-tb min-w-[460px]">
+                <thead>
+                  <tr>
+                    <th>Source</th>
+                    <th className="r">Leads</th>
+                    <th className="r">Hot</th>
+                    <th className="r">Junk</th>
+                    <th className="r">Junk %</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(s?.junkBySource ?? []).map((r) => {
+                    const share = r.total ? r.junk / r.total : 0;
+                    const flag = share >= JUNK_FLAG;
+                    return (
+                      <tr key={r.source} className={flag ? "flag" : undefined}>
+                        <td>
+                          <Link href={`/dashboard/leads?source=${encodeURIComponent(r.source)}`} className="row-link">
+                            {r.source}
+                          </Link>
+                        </td>
+                        <td className="r">{nf.format(r.total)}</td>
+                        <td className="r">{nf.format(r.hot)}</td>
+                        <td className="r">{nf.format(r.junk)}</td>
+                        <td className={`r ${flag ? "dash-err" : ""}`}>{Math.round(share * 100)}%</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
 
-        <section className="dash-panel" aria-labelledby="junk-t">
-          <h2 id="junk-t" className="text-xl font-medium tracking-tight">
-            Why it was junk
-          </h2>
-          <p className="mt-1 text-sm text-soft">Caught by the number check, or by the WhatsApp agent, before any call.</p>
-          <ul className="mt-4 divide-y divide-line text-sm">
-            {(s?.junkByReason ?? []).map((r) => (
-              <li key={r.reason} className="flex justify-between py-2.5">
-                <span>{JUNK_TEXT[r.reason] ?? r.reason}</span>
-                <span className="tabular-nums">{nf.format(r.count)}</span>
-              </li>
-            ))}
-            {s && s.junkByReason.length === 0 ? <li className="py-2.5 text-soft">No junk yet.</li> : null}
-          </ul>
+        <section className="dash-c" aria-labelledby="junk-t">
+          <div className="dash-c-h">
+            <h2 id="junk-t" className="dash-h2">
+              Why it was junk
+            </h2>
+            <span className="dash-note">Number check or the WhatsApp agent</span>
+          </div>
+          {s && s.junkByReason.length === 0 ? (
+            <p className="dash-empty">No junk yet.</p>
+          ) : (
+            <ul className="dash-c-b grid gap-3">
+              {(s?.junkByReason ?? []).map((r) => {
+                const max = Math.max(1, ...(s?.junkByReason ?? []).map((x) => x.count));
+                return (
+                  <li key={r.reason}>
+                    <div className="flex justify-between gap-4 text-[13px]">
+                      <span>{JUNK_TEXT[r.reason] ?? r.reason}</span>
+                      <span className="num">{nf.format(r.count)}</span>
+                    </div>
+                    <span className="dash-bar late mt-1.5" aria-hidden>
+                      <i style={{ width: `${(r.count / max) * 100}%` }} />
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </section>
       </div>
     </>

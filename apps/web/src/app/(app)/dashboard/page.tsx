@@ -4,18 +4,16 @@ import { OverviewBoard } from "@/components/overview-board";
 
 export const metadata: Metadata = { title: "Overview | Chhaano" };
 
-// The frame (sidebar, background) is dashboard/layout.tsx.
+// The frame (sidebar, top bar, background) is dashboard/layout.tsx.
 export default function OverviewPage() {
   return (
     <main className="dash-page">
       <div className="dash-head dash-in">
         <div>
-          <p className="dash-kicker">Live funnel</p>
-          <h1 className="dash-h1">
-            Today at a <em>glance</em>
-          </h1>
+          <h1 className="dash-h1">Overview</h1>
+          <p className="dash-sub">Every enquiry, from the first message to the rep&apos;s call. Updates on its own.</p>
         </div>
-        <div className="flex flex-wrap gap-3">
+        <div className="flex flex-wrap gap-2">
           <Link href="/dashboard/uploads" className="dash-btn">
             Upload a list
           </Link>

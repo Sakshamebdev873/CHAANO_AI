@@ -192,3 +192,10 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
+
+/// Workspace-wide settings the dashboard can change. One row, id "default".
+model WorkspaceSetting {
+  id                String   @id @default("default")
+  escalationMinutes Int? // backup window; null = env ESCALATION_MINUTES
+  updatedAt         DateTime @updatedAt
+}

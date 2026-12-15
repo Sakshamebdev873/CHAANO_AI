@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
-import { apiFetch, initials } from "@/lib/api";
+import { initials } from "@/lib/api";
+import { useLiveStatus } from "./live-status";
 
 type Item = { href: string; label: string; icon: string; exact?: boolean; badge?: "queue" };
 
@@ -40,29 +40,6 @@ export function Icon({ d, size = 18 }: { d: string; size?: number }) {
 
 const isOn = (path: string | null, item: Item) => (path ? (item.exact ? path === item.href : path === item.href || path.startsWith(`${item.href}/`)) : false);
 
-/** Open escalations (rep hasn't called yet), polled so the badge stays honest on every page. */
-function useQueueCount(): number | null {
-  const [n, setN] = useState<number | null>(null);
-  useEffect(() => {
-    let alive = true;
-    const load = () =>
-      apiFetch<{ escalations: unknown[] }>("/api/admin/escalations", { cache: "no-store" }, "")
-        .then((r) => {
-          if (alive) setN(r.escalations.length);
-        })
-        .catch(() => undefined);
-    void load();
-    const id = setInterval(() => {
-      if (document.visibilityState === "visible") void load();
-    }, 10_000);
-    return () => {
-      alive = false;
-      clearInterval(id);
-    };
-  }, []);
-  return n;
-}
-
 function NavGroups({ path, queue }: { path: string | null; queue: number | null }) {
   const render = (items: Item[]) =>
     items.map((item) => (
@@ -93,7 +70,7 @@ function NavGroups({ path, queue }: { path: string | null; queue: number | null 
 /** The sidebar's links with the current page marked. Needs the pathname, so it renders inside Suspense. */
 export function SideNav() {
   const path = usePathname();
-  const queue = useQueueCount();
+  const { queue } = useLiveStatus();
   return <NavGroups path={path} queue={queue} />;
 }
 

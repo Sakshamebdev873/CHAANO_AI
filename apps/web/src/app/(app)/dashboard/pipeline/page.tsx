@@ -9,15 +9,14 @@ export default function PipelinePage() {
     <main className="dash-page">
       <div className="dash-head dash-in">
         <div>
-          <p className="dash-kicker">Every lead, by where it stands</p>
           <h1 className="dash-h1">Pipeline</h1>
+          <p className="dash-sub">Every lead by where it stands. The WhatsApp agent moves leads between stages on its own; open one to see why.</p>
         </div>
         <Link href="/dashboard/leads" className="dash-btn">
           List view
         </Link>
       </div>
       <PipelineBoard />
-      <p className="text-sm text-soft">The WhatsApp agent moves leads from stage to stage on its own. Open a card to see why.</p>
     </main>
   );
 }

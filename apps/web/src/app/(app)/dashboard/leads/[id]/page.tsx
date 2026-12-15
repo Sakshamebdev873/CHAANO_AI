@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { JUNK_TEXT, TierBadge } from "@/components/lead-labels";
@@ -14,13 +13,6 @@ export const metadata: Metadata = { title: "Lead | Chhaano" };
 export default function LeadPage({ params }: PageProps<"/dashboard/leads/[id]">) {
   return (
     <main className="dash-page">
-      <nav aria-label="Breadcrumb" className="text-sm text-soft">
-        <Link href="/dashboard/leads" className="underline-offset-4 hover:text-ink hover:underline">
-          Leads
-        </Link>
-        <span aria-hidden="true"> / </span>
-        <span className="text-ink">Lead</span>
-      </nav>
       <Suspense fallback={<p className="text-faint">Loading lead…</p>}>
         <LeadView params={params} />
       </Suspense>
@@ -39,149 +31,184 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
     notFound();
   }
 
-  const rubric = lead.qualifications.find((q) => q.source === "RUBRIC");
+  // Newest first from the API: the latest scoring, and the escalation that is still open.
+  const scored = lead.qualifications.find((q) => (q.fields.signals?.length ?? 0) > 0);
+  const signals = scored?.fields.signals ?? [];
   const kippsQ = lead.qualifications.find((q) => q.source === "KIPPS_AGENT");
-  const signals = rubric?.fields.signals ?? [];
-  const facts: [string, string | number | null][] = [
-    ["Project", lead.project],
-    ["Locality", lead.location],
-    ["Budget", lead.budget],
-    ["BHK", lead.bhk],
-    ["Buying in", lead.timelineMonths != null ? `${lead.timelineMonths} months` : null],
-    ["Loan", lead.loanStatus],
-    ["Purpose", lead.purpose],
-    ["Decides", lead.decisionMaker],
-    ["Site visit", lead.visitSlotText],
-    ["Enquiries", `${lead.enquiryCount} (${lead.sources.join(", ")})`],
-    ["Consent", lead.consentSource],
-    ["In Kipps", lead.kippsSyncedAt ? when.format(new Date(lead.kippsSyncedAt)) : lead.isSimulated ? "never (simulated)" : "not yet"],
-  ];
-
   const open = lead.escalations.find((e) => e.status === "PENDING" || e.status === "ESCALATED");
+  const isJunk = lead.tier === "JUNK" || lead.stage === "JUNK";
+  const junkText = lead.junkReason ? (JUNK_TEXT[lead.junkReason] ?? lead.junkReason) : null;
+  const why = isJunk ? (junkText ?? lead.whyHot) : (lead.whyHot ?? junkText);
+
+  // Only rows that have a value: an empty field is left out, not shown as "–".
+  const details = (
+    [
+      ["Wants", [lead.bhk && `${lead.bhk} BHK`, lead.location].filter(Boolean).join(" · ") || null],
+      ["Budget", lead.budget],
+      ["Project", lead.project],
+      ["Buying in", lead.timelineMonths != null ? (lead.timelineMonths <= 1 ? "This month" : `${lead.timelineMonths} months`) : null],
+      ["Loan", lead.loanStatus],
+      ["Purpose", lead.purpose],
+      ["Decides", lead.decisionMaker],
+      ["Site visit", lead.visitSlotText],
+      ["Sources", lead.sources.length ? `${lead.sources.join(", ")}${lead.enquiryCount > 1 ? ` · ${lead.enquiryCount} enquiries` : ""}` : null],
+      ["Consent", lead.consentSource],
+      ["Came in", when.format(new Date(lead.createdAt))],
+    ] as [string, string | null][]
+  ).filter((row): row is [string, string] => Boolean(row[1]));
 
   return (
-    <div>
-      <div className="flex flex-wrap items-end justify-between gap-6">
-        <div>
-          <h1 className="font-display text-5xl leading-[1.05] sm:text-6xl">{lead.firstName ?? "No name"}</h1>
-          <p className="mt-3 font-mono text-soft">
-            <a href={`tel:${lead.phone}`} className="underline-offset-4 hover:text-ink hover:underline">
+    <div className="dash-grid lg:grid-cols-[300px_minmax(0,1fr)]">
+      <aside className="dash-c dash-in lg:sticky lg:top-[76px]" aria-label="Lead">
+        <div className="dash-c-b grid gap-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <TierBadge tier={lead.tier} />
+            <span className="dash-t">{STAGE_LABEL[lead.stage] ?? lead.stage}</span>
+            {lead.isSimulated ? <span className="font-mono text-[11px] text-faint">SIMULATED</span> : null}
+          </div>
+          <div>
+            <h1 className="dash-h1">{lead.firstName ?? "No name"}</h1>
+            <a href={`tel:${lead.phone}`} className="mt-1 block font-mono text-[13px] text-soft hover:text-ink">
               {formatPhone(lead.phone)}
             </a>
-            {lead.isSimulated ? <span className="ml-3 font-sans text-sm text-faint">simulated lead</span> : null}
-          </p>
-        </div>
-        <div className="text-right">
-          <div className="flex items-center justify-end gap-3">
-            <TierBadge tier={lead.tier} />
-            <span className="text-soft">{STAGE_LABEL[lead.stage] ?? lead.stage}</span>
           </div>
-          <p className="mt-2 font-display text-6xl tabular-nums">{lead.leadScore ?? "–"}</p>
-          <p className="text-sm text-soft">score out of 100</p>
-        </div>
-      </div>
-
-      <div className="mt-6 flex flex-wrap gap-3">
-        <a href={`tel:${lead.phone}`} className="dash-btn dash-btn-pri">
-          Call {lead.firstName ?? "buyer"}
-        </a>
-        {open ? <MarkCalledButton escalationId={open.id} /> : null}
-        <Link href="/dashboard/queue" className="dash-btn">
-          Call queue
-        </Link>
-      </div>
-
-      {lead.whyHot || lead.junkReason ? (
-        <p className="mt-8 max-w-[70ch] border-l-2 border-ink pl-4 text-lg leading-relaxed">
-          {lead.whyHot ?? (lead.junkReason ? (JUNK_TEXT[lead.junkReason] ?? lead.junkReason) : "")}
-        </p>
-      ) : null}
-
-      <div className="mt-10 grid gap-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-        <section className="dash-panel">
-          <h2 className="font-display text-3xl">How the score adds up</h2>
-          {signals.length === 0 ? (
-            <p className="mt-4 text-soft">Not scored yet. The score comes once the WhatsApp agent saves the buyer&apos;s answers.</p>
-          ) : (
-            <table className="mt-5 w-full border-collapse text-left text-[15px]">
-              <tbody>
-                {signals.map((sig) => (
-                  <tr key={sig.key} className="border-b border-line align-top">
-                    <td className="py-2.5 pr-4">{sig.label}</td>
-                    <td className="py-2.5 pr-4 text-sm text-soft">{sig.why}</td>
-                    <td className="w-28 py-2.5">
-                      <div className="flex items-center justify-end gap-2">
-                        <div className="h-1.5 w-12 rounded-full bg-chip" aria-hidden>
-                          <div className="h-1.5 rounded-full bg-ink" style={{ width: `${(sig.points / sig.max) * 100}%` }} />
-                        </div>
-                        <span className="w-12 text-right tabular-nums">
-                          {sig.points}
-                          <span className="text-faint">/{sig.max}</span>
-                        </span>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          {kippsQ?.score != null || kippsQ?.tier ? (
-            <p className="mt-4 text-sm text-soft">
-              Kipps Lead Qualification said {kippsQ.tier ?? "–"}
-              {kippsQ.score != null ? ` (${kippsQ.score})` : ""}. Our rubric decides the tier; Kipps&apos; label is kept for comparison.
-            </p>
-          ) : null}
-
-          <h2 className="mt-14 font-display text-3xl">What happened</h2>
-          <ol className="mt-5 border-l border-line">
-            {lead.events.map((e) => (
-              <li key={e.id} className="relative pb-5 pl-6">
-                <span className="absolute -left-[5px] top-1.5 h-2.5 w-2.5 rounded-full bg-ink" aria-hidden />
-                <p className="text-sm text-faint">{when.format(new Date(e.createdAt))}</p>
-                <p>
-                  {EVENT_TEXT[e.type] ?? e.type}
-                  {eventDetail(e) ? <span className="text-soft"> · {eventDetail(e)}</span> : null}
+          <div className="flex items-end justify-between gap-4 border-y border-line py-3">
+            <div>
+              <p className="dash-label">Score</p>
+              <p className="mt-1 text-[34px] font-medium leading-none tracking-tight num">
+                {lead.leadScore ?? "–"}
+                <span className="text-base text-faint">/100</span>
+              </p>
+            </div>
+            {open ? (
+              <div className="text-right">
+                <p className="dash-label">Rep</p>
+                <p className="mt-1 font-medium">
+                  {open.rep.name}
+                  {open.rep.isBackup ? <span className="font-normal text-soft"> · backup</span> : null}
                 </p>
-              </li>
-            ))}
-            {lead.events.length === 0 ? <li className="pl-6 text-soft">Nothing logged yet.</li> : null}
-          </ol>
-        </section>
-
-        <aside className="dash-panel">
-          <h2 className="font-display text-3xl">Details</h2>
-          <dl className="mt-5 divide-y divide-line border-y border-line text-[15px]">
-            {facts.map(([label, value]) => (
-              <div key={label} className="flex justify-between gap-6 py-2.5">
-                <dt className="text-soft">{label}</dt>
-                <dd className="text-right">{value ?? <span className="text-faint">–</span>}</dd>
+                <p className={`text-[12.5px] ${open.status === "ESCALATED" ? "dash-err" : "text-faint"}`}>
+                  {open.status === "ESCALATED" ? "Missed: with backup" : `Due ${when.format(new Date(open.dueAt))}`}
+                </p>
+              </div>
+            ) : null}
+          </div>
+          <div className="grid gap-2">
+            <a href={`tel:${lead.phone}`} className="dash-btn dash-btn-pri">
+              Call {lead.firstName ?? "buyer"}
+            </a>
+            {open ? <MarkCalledButton escalationId={open.id} /> : null}
+          </div>
+          <dl className="dash-dl text-[13px]">
+            {details.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
               </div>
             ))}
           </dl>
+        </div>
+      </aside>
 
-          {lead.escalations.length > 0 ? (
-            <>
-              <h2 className="mt-12 font-display text-3xl">Rep follow-up</h2>
-              <ul className="mt-5 space-y-3">
-                {lead.escalations.map((esc) => (
-                  <li key={esc.id} className="rounded-2xl border border-line px-4 py-3">
-                    <p className="font-medium">
-                      {esc.rep.name}
-                      {esc.rep.isBackup ? <span className="font-normal text-soft"> (backup)</span> : null}
-                    </p>
-                    <p className="text-sm text-soft">
-                      {esc.status === "ACKED" && esc.ackedAt
-                        ? `Called · ${when.format(new Date(esc.ackedAt))}`
-                        : esc.status === "ESCALATED"
-                          ? "Did not confirm in time"
-                          : `Waiting · due ${when.format(new Date(esc.dueAt))}`}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : null}
-        </aside>
+      <div className="grid gap-4">
+        {why ? (
+          <section className="dash-c dash-in" aria-labelledby="why-t">
+            <div className="dash-c-h">
+              <h2 id="why-t" className="dash-h2">
+                {isJunk ? "Why it's junk" : lead.tier === "HOT" ? "Why Hot" : "Why"}
+              </h2>
+            </div>
+            <div className="dash-c-b">
+              <p className={`dash-quote text-[14.5px] ${isJunk ? "junk" : ""}`}>{why}</p>
+            </div>
+          </section>
+        ) : null}
+
+        {signals.length ? (
+          <section className="dash-c dash-in" aria-labelledby="score-t">
+            <div className="dash-c-h">
+              <h2 id="score-t" className="dash-h2">
+                How the score adds up
+              </h2>
+              {kippsQ?.tier || kippsQ?.score != null ? (
+                <span className="dash-note">
+                  Kipps said {kippsQ.tier ?? ""}
+                  {kippsQ.score != null ? ` (${kippsQ.score})` : ""}; our rubric decides the tier
+                </span>
+              ) : null}
+            </div>
+            <div className="dash-scroll">
+              <table className="dash-tb min-w-[560px]">
+                <thead>
+                  <tr>
+                    <th>Signal</th>
+                    <th>What the buyer said</th>
+                    <th className="r">Points</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {signals.map((sig) => (
+                    <tr key={sig.key}>
+                      <td className="nw">{sig.label}</td>
+                      <td className="soft">{sig.why}</td>
+                      <td className="r w-[150px]">
+                        <span className="flex items-center justify-end gap-2.5">
+                          <span className="dash-bar w-14" aria-hidden>
+                            <i style={{ width: `${sig.max ? (sig.points / sig.max) * 100 : 0}%` }} />
+                          </span>
+                          <span className="w-12">
+                            {sig.points}
+                            <span className="text-faint">/{sig.max}</span>
+                          </span>
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        ) : null}
+
+        {kippsQ?.summary ? (
+          <section className="dash-c dash-in" aria-labelledby="heard-t">
+            <div className="dash-c-h">
+              <h2 id="heard-t" className="dash-h2">
+                What the WhatsApp agent heard
+              </h2>
+            </div>
+            <p className="dash-c-b leading-relaxed">{kippsQ.summary}</p>
+          </section>
+        ) : null}
+
+        <section className="dash-c dash-in" aria-labelledby="act-t">
+          <div className="dash-c-h">
+            <h2 id="act-t" className="dash-h2">
+              Activity
+            </h2>
+            <span className="dash-note">Every step the agent and the reps took</span>
+          </div>
+          {lead.events.length === 0 ? (
+            <p className="dash-empty">Nothing logged yet.</p>
+          ) : (
+            <table className="dash-tb">
+              <tbody>
+                {[...lead.events].reverse().map((e) => {
+                  const detail = eventDetail(e);
+                  return (
+                    <tr key={e.id}>
+                      <td className="nw w-[170px] font-mono text-[12px] text-faint">{when.format(new Date(e.createdAt))}</td>
+                      <td>
+                        {EVENT_TEXT[e.type] ?? e.type}
+                        {detail ? <span className="soft"> · {detail}</span> : null}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </section>
       </div>
     </div>
   );

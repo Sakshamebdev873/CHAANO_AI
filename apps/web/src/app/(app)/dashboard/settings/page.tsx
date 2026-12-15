@@ -1,53 +1,58 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import type { WorkspaceInfo } from "@/lib/api";
+import type { FunnelStats, WorkspaceInfo } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
 import { requireSession } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Settings | Chhaano" };
+
+const nf = new Intl.NumberFormat("en-IN");
+
+const SECTIONS = [
+  ["Scoring and junk", "How buyers are scored", "/dashboard/agent"],
+  ["Reps and backup", "Who calls, and the backup time", "/dashboard/team"],
+  ["Your account", "Name, password, log out", "/dashboard/profile"],
+] as const;
 
 export default function SettingsPage() {
   return (
     <main className="dash-page">
       <div className="dash-head dash-in">
         <div>
-          <p className="dash-kicker">One shared team workspace</p>
           <h1 className="dash-h1">Settings</h1>
+          <p className="dash-sub">One shared workspace for the whole team. Each setting lives on the page it changes.</p>
         </div>
       </div>
 
-      <Suspense fallback={<p className="text-faint">Checking connections…</p>}>
-        <Connections />
-      </Suspense>
+      <div className="dash-grid dash-in lg:grid-cols-[240px_minmax(0,1fr)]">
+        <nav className="dash-c" aria-labelledby="sec-t">
+          <div className="dash-c-h">
+            <h2 id="sec-t" className="dash-h2">
+              Where to change things
+            </h2>
+          </div>
+          <ul className="grid p-1.5">
+            {SECTIONS.map(([title, text, href]) => (
+              <li key={href}>
+                <Link href={href} className="block rounded-[8px] px-3 py-2.5 hover:bg-white/5">
+                  <span className="block text-[13.5px] font-medium">{title} →</span>
+                  <span className="block text-[12.5px] text-faint">{text}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
 
-      <div className="grid gap-4 md:grid-cols-3">
-        {(
-          [
-            ["Scoring", "How the WhatsApp agent scores buyers, and what counts as junk.", "/dashboard/agent", "Open WhatsApp agent"],
-            ["Reps and backup", "Who gets Hot leads, and how long before the backup does.", "/dashboard/team", "Open Team & routing"],
-            ["Your account", "Your name, password, and logging out.", "/dashboard/profile", "Open your profile"],
-          ] as const
-        ).map(([title, text, href, cta]) => (
-          <section key={href} className="dash-panel flex flex-col gap-3">
-            <h2 className="text-xl font-medium tracking-tight">{title}</h2>
-            <p className="flex-1 text-sm text-soft">{text}</p>
-            <Link href={href} className="dash-btn self-start">
-              {cta}
-            </Link>
-          </section>
-        ))}
+        <div className="dash-grid">
+          <Suspense fallback={<p className="dash-c dash-empty">Checking connections…</p>}>
+            <Connections />
+          </Suspense>
+          <Suspense fallback={<DemoData simulated={null} />}>
+            <DemoDataWithCount />
+          </Suspense>
+        </div>
       </div>
-
-      <section className="dash-panel" aria-labelledby="data-t">
-        <h2 id="data-t" className="text-xl font-medium tracking-tight">
-          Demo data
-        </h2>
-        <p className="mt-2 max-w-[70ch] text-[15px] leading-relaxed text-soft">
-          The 500 simulated leads are scored with the real rubric but never sent to Kipps or WhatsApp. To load them again from scratch, run{" "}
-          <code className="rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-sm text-ink">pnpm simulate</code> on the API. It only replaces simulated leads; real leads stay.
-        </p>
-      </section>
     </main>
   );
 }
@@ -62,26 +67,61 @@ async function Connections() {
     ["File storage", "Keeps each uploaded list, private, with signed download links.", ws?.connections.storage ?? null],
   ];
   return (
-    <section className="dash-panel" aria-labelledby="conn-t">
-      <h2 id="conn-t" className="text-xl font-medium tracking-tight">
-        Connections
-      </h2>
-      {ws == null ? <p className="mt-2 text-sm text-stop">Can&apos;t reach the Chhaano API, so these can&apos;t be checked.</p> : null}
-      <ul className="mt-3">
-        {rows.map(([name, text, on]) => (
-          <li key={name} className="flex flex-wrap items-center gap-4 border-t border-line py-3.5">
-            <span className="min-w-0 flex-1">
-              <b className="block font-medium">{name}</b>
-              <span className="block text-sm text-soft">{text}</span>
-            </span>
-            <span className={`flex items-center gap-2 text-sm ${on ? "" : "text-soft"}`}>
-              <span className={`h-2 w-2 rounded-full ${on ? "bg-[#9fe0b8]" : "bg-white/35"}`} aria-hidden />
-              {on == null ? "Unknown" : on ? "Connected" : "Not set up"}
-            </span>
-          </li>
-        ))}
-      </ul>
-      <p className="mt-2 text-sm text-soft">Keys live in the API&apos;s environment, never in the browser.</p>
+    <section className="dash-c" aria-labelledby="conn-t">
+      <div className="dash-c-h">
+        <h2 id="conn-t" className="dash-h2">
+          Connections
+        </h2>
+        <span className="dash-note">Keys live in the API&apos;s environment, never in the browser</span>
+      </div>
+      {ws == null ? <p className="dash-empty dash-err">Can&apos;t reach the Chhaano API, so these can&apos;t be checked.</p> : null}
+      <table className="dash-tb">
+        <thead>
+          <tr>
+            <th>Service</th>
+            <th>What it does</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([name, text, on]) => (
+            <tr key={name}>
+              <td className="nw font-medium">{name}</td>
+              <td className="soft">{text}</td>
+              <td className="nw">
+                <span className={`inline-flex items-center gap-2 ${on ? "" : "text-soft"}`}>
+                  <span className={`h-1.5 w-1.5 rounded-full ${on ? "bg-[#9fe0b8]" : "bg-white/35"}`} aria-hidden />
+                  {on == null ? "Unknown" : on ? "Connected" : "Not set up"}
+                </span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+async function DemoDataWithCount() {
+  await requireSession();
+  const s = await serverApi<FunnelStats>("/api/stats/funnel?scope=simulated").catch(() => null);
+  return <DemoData simulated={s ? (s.funnel.find((f) => f.key === "unique")?.value ?? 0) : null} />;
+}
+
+function DemoData({ simulated }: { simulated: number | null }) {
+  return (
+    <section className="dash-c" aria-labelledby="data-t">
+      <div className="dash-c-h">
+        <h2 id="data-t" className="dash-h2">
+          Demo data
+        </h2>
+        <span className="dash-note">{simulated != null ? `${nf.format(simulated)} simulated leads now` : " "}</span>
+      </div>
+      <p className="dash-c-b max-w-[72ch] text-[13.5px] leading-relaxed text-soft">
+        Simulated leads are scored with the real rubric but never sent to Kipps or WhatsApp. To load them again from scratch, run{" "}
+        <code className="rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[12.5px] text-ink">pnpm simulate</code> on the API. It only replaces simulated
+        leads; real leads stay.
+      </p>
     </section>
   );
 }
