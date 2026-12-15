@@ -12,8 +12,9 @@ const COLUMNS: { stage: string; title: string; hint: string; tone?: "hot" | "jun
   { stage: "HOT_HANDED_OFF", title: "With rep", hint: "Rep must call now", tone: "hot" },
   { stage: "VISIT_BOOKED", title: "Visit booked", hint: "Site visit fixed" },
   { stage: "WARM", title: "Nurture", hint: "Agent follows up later" },
-  { stage: "COLD", title: "Re-score later", hint: "Not buying soon" },
+  { stage: "COLD", title: "Cold", hint: "Not buying soon" },
   { stage: "JUNK", title: "Junk", hint: "Never reached a rep", tone: "junk" },
+  { stage: "OPTOUT", title: "Opted out", hint: "Said stop: no more messages", tone: "junk" },
 ];
 
 const SHOW = 4;
