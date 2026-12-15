@@ -202,6 +202,28 @@ describe("personas (Phase 4 exit + edge cases)", () => {
     expect(parseDecisionMaker(text)).toBe(want);
   });
 
+  it.each([
+    ["main hi decide karunga", "self"],
+    ["main decide karunga", "self"],
+    ["I will decide", "self"],
+    ["I'll decide myself", "self"],
+    ["wife se puchna padega", "joint_absent"],
+    ["main aur wife decide karenge", "joint_absent"],
+  ])("judge-style decision maker %j → %s", (text, want) => {
+    expect(parseDecisionMaker(text)).toBe(want);
+  });
+
+  it.each([
+    ["loan approved hai", "pre_approved"],
+    ["home loan approved", "pre_approved"],
+    ["loan abhi approve nahi hua", "checking"],
+    ["home loan lena hai", "checking"],
+    ["loan lunga", "checking"],
+    ["no loan, full payment", "own_funds"],
+  ])("judge-style financing %j → %s", (text, want) => {
+    expect(parseFinancing(text)).toBe(want);
+  });
+
   it("a whole Devanagari voice save scores like the Hinglish one", () => {
     const hi = qualify({ budget: "अस्सी लाख", timeline: "दो महीने में", loan_status: "लोन मंजूर हो गया है", decision_maker: "मैं खुद डिसाइड करूँगा", visit_slot: "Sat 11am" });
     const en = qualify({ budget: "80 lakh", timeline: "2 mahine", loan_status: "loan sanction ho gaya", decision_maker: "main khud decide karunga", visit_slot: "Sat 11am" });

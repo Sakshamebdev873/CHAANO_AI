@@ -3,7 +3,7 @@ import { romanizeHindi } from "./hindi";
 /**
  * Chhaano's lead-scoring rubric: adapted BANT, 10 signals, 100 points.
  * The weights are our proposal, not a validated model; a pilot calibrates them on closed deals.
- * Same rules as the Kipps Router chain, so the dashboard and Kipps agree on the tier.
+ * Express runs it on every save_qualification and writes the tier back to the Kipps contact, so both agree.
  */
 
 export type Tier = "HOT" | "WARM" | "COLD" | "UNKNOWN" | "JUNK";
@@ -305,10 +305,13 @@ export function parseTimeline(raw: string | number | null | undefined): number |
 export function parseFinancing(raw: string | null | undefined): Financing | undefined {
   const t = roman(raw);
   if (!t) return undefined;
-  const negated = /\b(not|nahi|nahin|no)\s+(yet\s+)?(been\s+)?(pre.?approv|sanction)|(pre.?approv|sanction)\w*\s+(nahi|nahin|not)\b/.test(t);
-  if (/pre.?approv|sanction/.test(t) && !negated) return "pre_approved";
+  const negated =
+    /\b(not|nahi|nahin|no)\s+(yet\s+)?(been\s+)?(pre.?approv|sanction|approv)|(pre.?approv|sanction|approv)\w*\s+(nahi|nahin|not)\b/.test(t);
+  // "loan approved hai" means sanctioned, same as pre-approved.
+  if (/pre.?approv|sanction|\bapprov/.test(t) && !negated) return "pre_approved";
   if (/own.?fund|self.?fund|khud ke|savings|cash|no loan|loan nahi|full payment/.test(t)) return "own_funds";
-  if (/check|eligib|apply|process|baat chal|bank se|progress/.test(t)) return "checking";
+  // A buyer who will take a loan but has no approval yet: "loan lena hai", "loan lunga", "approve nahi hua".
+  if (/check|eligib|apply|process|baat chal|bank se|progress|approv|loan (le|lu|chahiye)|(need|take|get) a loan/.test(t)) return "checking";
   return "unknown";
 }
 
@@ -319,7 +322,9 @@ export function parseDecisionMaker(raw: string | null | undefined): DecisionMake
   if (/together|saath|dono|both|joint.?present/.test(t)) return "joint_present";
   const others = /wife|husband|spouse|patni|pati|family|parents|ghar ?wale/;
   // "main khud decide karunga": decide alone, even though "decide kar" usually means someone else decides too.
-  if (/khud|myself|alone|akela|\bself\b/.test(t) && !others.test(t)) return "self";
+  // "main hi decide karunga", "I will decide": also alone.
+  const alone = /khud|myself|alone|akela|\bself\b|\bmai?n? (hi )?decide|\bmai?n? hi\b|\bi('ll| will| would)? decide/;
+  if (alone.test(t) && !others.test(t)) return "self";
   if (/wife|husband|spouse|patni|pati|family|parents|ghar ?wale|decide kar|joint.?absent/.test(t)) return "joint_absent";
   if (/self|myself|\bmain\b|khud|alone|akela|\bme\b|\bi\b/.test(t)) return "self";
   return undefined;
