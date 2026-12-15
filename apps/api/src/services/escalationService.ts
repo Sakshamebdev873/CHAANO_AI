@@ -4,6 +4,7 @@ import { env } from "../env.js";
 import { KippsError, kipps } from "../lib/kipps.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
+import { getEscalationMinutes } from "./workspaceSettings.js";
 
 /**
  * Escalation monitor (#15). A HOT lead gets an Escalation row for the primary rep with a due time.
@@ -12,7 +13,8 @@ import { prisma } from "../lib/prisma.js";
  * Timers live in the DB (dueAt), never in setTimeout, so a restart loses nothing.
  */
 
-const windowMs = () => env.ESCALATION_MINUTES * 60_000;
+/** The backup window: the dashboard's stored value, else env ESCALATION_MINUTES. Only new escalations read it. */
+const windowMs = async () => (await getEscalationMinutes()) * 60_000;
 
 function ackSecret(): string {
   const secret = env.SERVER_SECRET ?? env.HOOK_SECRET;
@@ -90,7 +92,7 @@ export async function openEscalation(leadId: string): Promise<Escalation | null>
     return null;
   }
   const esc = await prisma.escalation.create({
-    data: { leadId, repId: rep.id, dueAt: new Date(Date.now() + windowMs()) },
+    data: { leadId, repId: rep.id, dueAt: new Date(Date.now() + (await windowMs())) },
     include: { rep: true, lead: true },
   });
   await prisma.event.create({ data: { leadId, type: "escalation.opened", payload: { escalationId: esc.id, rep: rep.name, dueAt: esc.dueAt.toISOString() } } });
@@ -146,7 +148,7 @@ export async function escalateDue(now = new Date()): Promise<number> {
     const backup = esc.rep.isBackup ? null : await pickRep(true);
     if (!backup || backup.id === esc.repId) continue;
     const next = await prisma.escalation.create({
-      data: { leadId: esc.leadId, repId: backup.id, dueAt: new Date(now.getTime() + windowMs()) },
+      data: { leadId: esc.leadId, repId: backup.id, dueAt: new Date(now.getTime() + (await windowMs())) },
       include: { rep: true, lead: true },
     });
     await prisma.event.create({ data: { leadId: esc.leadId, type: "escalation.backup", payload: { escalationId: next.id, rep: backup.name } } });

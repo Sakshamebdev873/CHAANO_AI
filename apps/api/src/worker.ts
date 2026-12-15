@@ -4,6 +4,7 @@ import { checkDeliveries } from "./services/deliveryService.js";
 import { escalateDue } from "./services/escalationService.js";
 import { sendDueFollowUps } from "./services/followUpService.js";
 import { pollKippsQualifications } from "./services/kippsPoll.js";
+import { getEscalationSetting } from "./services/workspaceSettings.js";
 
 /**
  * In-process worker. Every WORKER_INTERVAL_SECONDS: move overdue escalations to the backup rep,
@@ -48,6 +49,13 @@ export function startWorker(): () => void {
   const timer = setInterval(() => void tick(), env.WORKER_INTERVAL_SECONDS * 1000);
   timer.unref();
   void tick();
-  logger.info({ everySeconds: env.WORKER_INTERVAL_SECONDS, escalationMinutes: env.ESCALATION_MINUTES, kippsPoll: Boolean(env.KIPPS_TRIAGE_CAMPAIGN_ID) }, "worker started");
+  void getEscalationSetting()
+    .then((backup) =>
+      logger.info(
+        { everySeconds: env.WORKER_INTERVAL_SECONDS, escalationMinutes: backup.minutes, escalationMinutesSource: backup.source, kippsPoll: Boolean(env.KIPPS_TRIAGE_CAMPAIGN_ID) },
+        "worker started",
+      ),
+    )
+    .catch((err: unknown) => logger.error({ err }, "worker started; backup window unreadable"));
   return () => clearInterval(timer);
 }

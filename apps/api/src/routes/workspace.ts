@@ -1,9 +1,11 @@
 import { Router } from "express";
+import { z } from "zod";
 import { env } from "../env.js";
 import { kipps } from "../lib/kipps.js";
 import { prisma } from "../lib/prisma.js";
 import { storage } from "../lib/storage.js";
 import { requireServer } from "../middleware/auth.js";
+import { getEscalationSetting, setEscalationMinutes } from "../services/workspaceSettings.js";
 
 /** Team and setup screens: the reps with their follow-up record, and which connections are configured. */
 export const workspaceRouter = Router();
@@ -36,14 +38,33 @@ workspaceRouter.get("/api/reps", requireServer, async (_req, res) => {
   });
 });
 
-workspaceRouter.get("/api/workspace", requireServer, (_req, res) => {
-  res.json({
-    escalationMinutes: env.ESCALATION_MINUTES,
+async function workspaceInfo() {
+  const backup = await getEscalationSetting();
+  return {
+    escalationMinutes: backup.minutes,
+    escalationMinutesSource: backup.source,
     connections: {
       kipps: kipps.isConfigured(),
       whatsappAgent: kipps.isConfigured() && Boolean(env.KIPPS_WHATSAPP_AGENT_ID),
       voice: kipps.isConfigured() && Boolean(env.KIPPS_VOICEBOT_ID),
       storage: storage.isConfigured(),
     },
-  });
+  };
+}
+
+workspaceRouter.get("/api/workspace", requireServer, async (_req, res) => {
+  res.json(await workspaceInfo());
+});
+
+const workspacePatch = z.object({ escalationMinutes: z.number().int().min(1).max(120) });
+
+/** The dashboard's Team page changes the backup window. Open escalations keep their dueAt. */
+workspaceRouter.patch("/api/workspace", requireServer, async (req, res) => {
+  const body = workspacePatch.safeParse(req.body);
+  if (!body.success) {
+    res.status(400).json({ error: "invalid_body", message: "escalationMinutes must be a whole number from 1 to 120." });
+    return;
+  }
+  await setEscalationMinutes(body.data.escalationMinutes);
+  res.json(await workspaceInfo());
 });

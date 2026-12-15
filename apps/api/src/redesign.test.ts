@@ -2,11 +2,26 @@
 import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
+import { drain } from "./lib/background.js";
 import { prisma } from "./lib/prisma.js";
+import { forgetEscalationMinutes } from "./services/workspaceSettings.js";
 
 const run = process.env.DB_TESTS === "1";
 const app = createApp();
 const SERVER = { "X-Server-Secret": "test-server-secret" };
+const HOOK = { "X-Chhaano-Secret": "test-secret" };
+
+/** A Kipps save that makes the lead HOT, so an escalation opens. */
+async function hotSave(phone: string) {
+  const res = await request(app)
+    .post("/hooks/kipps/qualification")
+    .set(HOOK)
+    .send({ phone, name: "Rahul", budget: "90 lakh", bhk: "3BHK", locality: "Wakad", timeline: "2 mahine", loan_status: "pre-approved", decision_maker: "khud", visit_slot: "Sat 21 Dec, 11am", lead_status: "Hot", lead_score: 84 });
+  await drain();
+  expect(res.status).toBe(200);
+  return prisma.escalation.findFirstOrThrow({ where: { lead: { phone: `+91${phone}` } }, orderBy: { createdAt: "desc" } });
+}
+const windowMinutes = (e: { createdAt: Date; dueAt: Date }) => (e.dueAt.getTime() - e.createdAt.getTime()) / 60_000;
 
 const EXPORT_HEADER = "Name,Phone,Wants,Project,Budget,Sources,Tier,Score,Stage,Why,Came in";
 
@@ -19,8 +34,12 @@ describe.skipIf(!run)("redesign api (db)", () => {
     await prisma.enquiry.deleteMany();
     await prisma.lead.deleteMany();
     await prisma.user.deleteMany();
+    await prisma.workspaceSetting.deleteMany();
+    forgetEscalationMinutes();
   });
   afterAll(async () => {
+    // Leave no stored backup window behind: other test files (and the dev DB) expect the env value.
+    await prisma.workspaceSetting.deleteMany();
     await prisma.$disconnect();
   });
 
@@ -59,5 +78,62 @@ describe.skipIf(!run)("redesign api (db)", () => {
   it("GET /api/leads/export needs the server secret", async () => {
     const res = await request(app).get("/api/leads/export");
     expect(res.status).toBe(401);
+  });
+
+  describe("backup window", () => {
+    beforeEach(async () => {
+      await prisma.rep.deleteMany();
+      await prisma.rep.createMany({
+        data: [
+          { name: "Asha", phone: "+919800000101", isBackup: false },
+          { name: "Bharat", phone: "+919800000102", isBackup: true },
+        ],
+      });
+    });
+
+    it("GET /api/workspace falls back to the env value", async () => {
+      const res = await request(app).get("/api/workspace").set(SERVER);
+      expect(res.status).toBe(200);
+      expect(res.body.escalationMinutesSource).toBe("env");
+      expect(typeof res.body.escalationMinutes).toBe("number");
+      expect(res.body.connections).toBeTruthy();
+    });
+
+    it("PATCH /api/workspace stores the minutes", async () => {
+      const res = await request(app).patch("/api/workspace").set(SERVER).send({ escalationMinutes: 20 });
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ escalationMinutes: 20, escalationMinutesSource: "stored" });
+      const get = await request(app).get("/api/workspace").set(SERVER);
+      expect(get.body).toMatchObject({ escalationMinutes: 20, escalationMinutesSource: "stored" });
+    });
+
+    it.each([[{ escalationMinutes: 0 }], [{ escalationMinutes: 121 }], [{ escalationMinutes: 7.5 }], [{ escalationMinutes: "abc" }], [{}]])(
+      "PATCH /api/workspace rejects %j and keeps the stored value",
+      async (body) => {
+        await request(app).patch("/api/workspace").set(SERVER).send({ escalationMinutes: 20 });
+        const res = await request(app).patch("/api/workspace").set(SERVER).send(body);
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe("invalid_body");
+        const get = await request(app).get("/api/workspace").set(SERVER);
+        expect(get.body.escalationMinutes).toBe(20);
+      },
+    );
+
+    it("PATCH /api/workspace needs the server secret", async () => {
+      const res = await request(app).patch("/api/workspace").send({ escalationMinutes: 20 });
+      expect(res.status).toBe(401);
+    });
+
+    it("new escalations use the stored minutes; open ones keep their dueAt", { timeout: 30_000 }, async () => {
+      const before = await hotSave("9812340101");
+      const beforeWindow = windowMinutes(before);
+      await request(app).patch("/api/workspace").set(SERVER).send({ escalationMinutes: beforeWindow === 20 ? 25 : 20 });
+      const want = beforeWindow === 20 ? 25 : 20;
+
+      const after = await hotSave("9812340102");
+      expect(Math.abs(windowMinutes(after) - want)).toBeLessThan(5 / 60);
+      const reread = await prisma.escalation.findUniqueOrThrow({ where: { id: before.id } });
+      expect(reread.dueAt.getTime()).toBe(before.dueAt.getTime());
+    });
   });
 });
