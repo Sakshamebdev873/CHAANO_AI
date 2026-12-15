@@ -25,8 +25,16 @@ function retryDelay(attempt: number, res?: Response): number {
   return Math.min(500 * 2 ** attempt, 8_000) + Math.floor(Math.random() * 250);
 }
 
-/** fetch with Api-Key auth, a timeout, and backoff on 429 / 5xx / network errors. */
-async function request<T>(url: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+/** The request never reached Kipps (DNS, refused): safe to send again, even a paid one. */
+const NOT_SENT = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"]);
+const neverLeft = (err: unknown) => NOT_SENT.has(String((err as { cause?: { code?: unknown } })?.cause?.code ?? ""));
+
+/**
+ * fetch with Api-Key auth, a timeout, and backoff on 429 / 5xx / network errors.
+ * `once`: a paid send (WhatsApp template, phone call, workflow run). After a timeout or a 5xx Kipps may
+ * already have sent it, so it is retried only on 429 or when the request never left this machine.
+ */
+async function request<T>(url: string, init: { method?: string; body?: unknown; once?: boolean } = {}): Promise<T> {
   if (!env.KIPPS_API_KEY) throw new KippsError("KIPPS_API_KEY is not set");
 
   for (let attempt = 0; ; attempt++) {
@@ -43,7 +51,7 @@ async function request<T>(url: string, init: { method?: string; body?: unknown }
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch (err) {
-      if (attempt + 1 >= MAX_ATTEMPTS) throw new KippsError(`Kipps request failed: ${(err as Error).message}`);
+      if (attempt + 1 >= MAX_ATTEMPTS || (init.once && !neverLeft(err))) throw new KippsError(`Kipps request failed: ${(err as Error).message}`);
       await sleep(retryDelay(attempt));
       continue;
     }
@@ -58,7 +66,7 @@ async function request<T>(url: string, init: { method?: string; body?: unknown }
 
     if (res.ok) return body as T;
 
-    const retryable = res.status === 429 || res.status >= 500;
+    const retryable = res.status === 429 || (res.status >= 500 && !init.once);
     if (retryable && attempt + 1 < MAX_ATTEMPTS) {
       logger.warn({ status: res.status, attempt, url: new URL(url).pathname }, "kipps retry");
       await sleep(retryDelay(attempt, res));
@@ -325,7 +333,7 @@ export const kipps = {
    */
   triggerWorkflow: (payload: KippsContactPayload) => {
     if (!env.KIPPS_TRIAGE_WEBHOOK_URL) throw new KippsError("KIPPS_TRIAGE_WEBHOOK_URL is not set");
-    return request<unknown>(env.KIPPS_TRIAGE_WEBHOOK_URL, { method: "POST", body: payload });
+    return request<unknown>(env.KIPPS_TRIAGE_WEBHOOK_URL, { method: "POST", body: payload, once: true });
   },
 
   /**
@@ -343,6 +351,7 @@ export const kipps = {
     if (template.status !== "APPROVED") throw new KippsError(`WhatsApp template "${input.templateName}" is ${template.status}, not APPROVED`);
     const res = await request<{ result?: { message_id?: string | null } } | null>(api("/integrations/whatsapp-agent/send-template/"), {
       method: "POST",
+      once: true,
       body: {
         to: input.to,
         template_name: template.name,
@@ -409,6 +418,7 @@ export const kipps = {
     if (!env.KIPPS_VOICEBOT_ID) throw new KippsError("KIPPS_VOICEBOT_ID is not set");
     return request<unknown>(api("/speech/phone-call/"), {
       method: "POST",
+      once: true,
       body: {
         voicebot: env.KIPPS_VOICEBOT_ID,
         to_phone_number: toPhoneNumber,

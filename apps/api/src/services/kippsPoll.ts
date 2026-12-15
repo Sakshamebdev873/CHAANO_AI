@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { normalizePhone, qualificationPayloadSchema } from "@chhaano/shared";
 import { env } from "../env.js";
-import { type KippsCampaignLead, kipps } from "../lib/kipps.js";
+import { type KippsCampaignLead, kipps, kippsTime } from "../lib/kipps.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { saveQualification } from "./qualificationService.js";
@@ -24,6 +24,22 @@ async function alreadySeen(phone: string, hash: string): Promise<boolean> {
 }
 
 /**
+ * The agent's own save_qualification (webhook) is fresher than Lead Qualification's params. If one arrived
+ * after Kipps' last workflow step (or Kipps gives no step time), the poll has nothing new to add for this lead.
+ */
+async function webhookCovered(phone: string, lastExecutedAt: Date | null): Promise<boolean> {
+  const recent = await prisma.qualification.findMany({
+    where: { source: "KIPPS_AGENT", lead: { phone } },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+    select: { createdAt: true, fields: true },
+  });
+  const viaWebhook = recent.find((q) => (q.fields as { via?: unknown } | null)?.via !== "kipps_poll");
+  if (!viaWebhook) return false;
+  return !lastExecutedAt || viaWebhook.createdAt >= lastExecutedAt;
+}
+
+/**
  * Backup read (A7): pull the Triage campaign's qualified leads from Kipps and record any new result,
  * so the dashboard stays right even when the save_qualification API Function never reached us.
  * Lead Qualification's extract keys use the same names as save_qualification (budget, bhk, timeline...).
@@ -42,18 +58,24 @@ export async function pollKippsQualifications(): Promise<{ seen: number; saved: 
       if (!phone?.ok || !l.lead_status) continue;
       seen++;
       const hash = fingerprint(l);
-      if (await alreadySeen(phone.e164, hash)) continue;
+      try {
+        if (await alreadySeen(phone.e164, hash)) continue;
+        if (await webhookCovered(phone.e164, kippsTime(l.last_executed_at))) continue;
 
-      const params = (l.lead_status_params ?? {}) as Record<string, unknown>;
-      const parsed = qualificationPayloadSchema.safeParse({ ...params, phone: phone.e164, lead_status: l.lead_status });
-      if (!parsed.success) {
-        logger.warn({ kippsLead: l.uuid, issue: parsed.error.issues[0]?.message }, "kipps poll: unreadable params");
-        continue;
+        const params = (l.lead_status_params ?? {}) as Record<string, unknown>;
+        const parsed = qualificationPayloadSchema.safeParse({ ...params, phone: phone.e164, lead_status: l.lead_status });
+        if (!parsed.success) {
+          logger.warn({ kippsLead: l.uuid, issue: parsed.error.issues[0]?.message }, "kipps poll: unreadable params");
+          continue;
+        }
+        const out = await saveQualification(parsed.data, { via: "kipps_poll", pollHash: hash, kippsLeadId: l.uuid, lead_status: l.lead_status, params });
+        if ("error" in out) continue;
+        await out.persisted;
+        saved++;
+      } catch (err) {
+        // One bad lead must not stop the poll (it would fail first on every run and block everyone after it).
+        logger.error({ err, kippsLead: l.uuid }, "kipps poll: save failed");
       }
-      const out = await saveQualification(parsed.data, { via: "kipps_poll", pollHash: hash, kippsLeadId: l.uuid, lead_status: l.lead_status, params });
-      if ("error" in out) continue;
-      await out.persisted;
-      saved++;
     }
     if (!hasMore) break;
   }

@@ -29,11 +29,11 @@ describe.skipIf(!run)("api (db)", () => {
   });
 
   it("POST /api/leads creates, then merges the same phone from another source", async () => {
-    const first = await request(app).post("/api/leads").send({ phone: "+91 98123 45678", firstName: "Rahul", source: "99acres", consent: true });
+    const first = await request(app).post("/api/leads").set(SERVER).send({ phone: "+91 98123 45678", firstName: "Rahul", source: "99acres", consent: true });
     expect(first.status).toBe(201);
     expect(first.body).toMatchObject({ phone: "+919812345678", created: true, enquiryCount: 1, stage: "NEW", kipps: "skipped:not_configured" });
 
-    const second = await request(app).post("/api/leads").send({ phone: "09812345678", source: "magicbricks", project: "Skyline" });
+    const second = await request(app).post("/api/leads").set(SERVER).send({ phone: "09812345678", source: "magicbricks", project: "Skyline" });
     expect(second.status).toBe(200);
     expect(second.body).toMatchObject({ duplicate: true, enquiryCount: 2 });
 
@@ -46,34 +46,34 @@ describe.skipIf(!run)("api (db)", () => {
 
   it("concurrent posts for one phone still give one lead", async () => {
     await Promise.all(
-      Array.from({ length: 4 }, (_, i) => request(app).post("/api/leads").send({ phone: "9812345679", source: `s${i}` })),
+      Array.from({ length: 4 }, (_, i) => request(app).post("/api/leads").set(SERVER).send({ phone: "9812345679", source: `s${i}` })),
     );
     const lead = await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812345679" } });
     expect(lead.enquiryCount).toBe(4);
   });
 
   it("does not sync leads without consent", async () => {
-    const res = await request(app).post("/api/leads").send({ phone: "9812345670" });
+    const res = await request(app).post("/api/leads").set(SERVER).send({ phone: "9812345670" });
     expect(res.body.kipps).toBe("skipped:no_consent");
   });
 
   it("marks fake numbers as junk and rejects invalid ones", async () => {
-    const fake = await request(app).post("/api/leads").send({ phone: "9999999999" });
+    const fake = await request(app).post("/api/leads").set(SERVER).send({ phone: "9999999999" });
     expect(fake.status).toBe(201);
     expect(fake.body).toMatchObject({ stage: "JUNK", junkReason: "fake_number", kipps: "skipped:junk" });
 
-    const invalid = await request(app).post("/api/leads").send({ phone: "12345" });
+    const invalid = await request(app).post("/api/leads").set(SERVER).send({ phone: "12345" });
     expect(invalid.status).toBe(422);
   });
 
   it("400s on a missing phone", async () => {
-    const res = await request(app).post("/api/leads").send({ firstName: "x" });
+    const res = await request(app).post("/api/leads").set(SERVER).send({ firstName: "x" });
     expect(res.status).toBe(400);
     expect(res.body.error).toBe("validation");
   });
 
   it("POST /api/leads/upload dedupes inside the file and against the db", async () => {
-    await request(app).post("/api/leads").send({ phone: "9812345601", source: "form" });
+    await request(app).post("/api/leads").set(SERVER).send({ phone: "9812345601", source: "form" });
     const csv = [
       "Name,Phone,Source",
       "A,9812345601,99acres", // merges with the db row
@@ -94,7 +94,7 @@ describe.skipIf(!run)("api (db)", () => {
   });
 
   it("GET /api/leads lists and GET /api/leads/:id shows the trace", async () => {
-    const created = await request(app).post("/api/leads").send({ phone: "9812345604", firstName: "Asha" });
+    const created = await request(app).post("/api/leads").set(SERVER).send({ phone: "9812345604", firstName: "Asha" });
     const list = await request(app).get("/api/leads").set(SERVER).query({ q: "asha" });
     expect(list.body.leads).toHaveLength(1);
     const detail = await request(app).get(`/api/leads/${created.body.leadId}`).set(SERVER);
