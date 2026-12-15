@@ -18,8 +18,12 @@ export const leadsRouter = Router();
 const formLimiter = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: "draft-8", legacyHeaders: false });
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
 
-/** One lead from the intake form. Judges fill this live, so it waits for the Kipps sync. */
-leadsRouter.post("/api/leads", formLimiter, async (req, res) => {
+/**
+ * One lead from the intake form. Judges fill this live, so it waits for the Kipps sync.
+ * Server-only: the form posts through the dashboard's login-checked /api/admin/leads proxy, so a stranger
+ * can't submit any number with consent ticked and start a paid WhatsApp flow.
+ */
+leadsRouter.post("/api/leads", requireServer, formLimiter, async (req, res) => {
   const input = leadInputSchema.parse(req.body);
   const junk = junkPrecheck({ phone: input.phone, firstName: input.firstName });
   if (junk.isJunk && !junk.e164) {

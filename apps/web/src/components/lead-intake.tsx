@@ -51,14 +51,19 @@ export function LeadIntake() {
 
   const onSubmit = async (values: FormOut) => {
     try {
-      const saved = await apiFetch<LeadSaved>("/api/leads", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...values,
-          consentSource: values.consent ? `${values.source}:intake-form` : undefined,
-        }),
-      });
+      // Same-origin proxy: it checks the login cookie and adds the server secret Express wants.
+      const saved = await apiFetch<LeadSaved>(
+        "/api/admin/leads",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...values,
+            consentSource: values.consent ? `${values.source}:intake-form` : undefined,
+          }),
+        },
+        "",
+      );
       setResult(saved);
       // On one-column layouts the result sits below the form; bring it into view.
       if (window.matchMedia("(max-width: 1023px)").matches) {

@@ -27,8 +27,9 @@ function skipReason(lead: Lead): SyncOutcome | undefined {
 /**
  * Push one lead to Kipps. Junk and non-consenting leads never reach Kipps: no credits spent, no WhatsApp sent.
  *  1. Contact upsert through the Contacts REST API (skipped when a bulk upload already did it).
- *  2. If the Triage workflow webhook is set (and this is not a contactOnly refresh), push the lead there
- *     too. That starts qualification, and it is the backup route for the contact when step 1 fails.
+ *  2. If the Triage workflow webhook is set, this is not a contactOnly refresh and the workflow has not taken
+ *     this lead before, push the lead there too. That starts qualification, and it is the backup route for the
+ *     contact when step 1 fails.
  */
 export async function syncLeadToKipps(leadId: string, opts: { contactDone?: boolean; contactOnly?: boolean } = {}): Promise<SyncOutcome> {
   const lead = await prisma.lead.findUnique({ where: { id: leadId } });
@@ -54,8 +55,13 @@ export async function syncLeadToKipps(leadId: string, opts: { contactDone?: bool
     }
   }
 
-  // contactOnly: a field refresh after qualification. Pushing to the workflow again would restart the chat.
-  if (kipps.isTriageConfigured() && !opts.contactOnly) {
+  // contactOnly: a field refresh after qualification. Pushing to the workflow again would restart the chat,
+  // and so would a repeat form submit or a re-uploaded sheet: the workflow runs once per lead.
+  const workflowDone =
+    kipps.isTriageConfigured() && !opts.contactOnly
+      ? Boolean(await prisma.event.findFirst({ where: { leadId: lead.id, type: "kipps.workflow" }, select: { id: true } }))
+      : true;
+  if (!workflowDone) {
     const payload = toKippsPayload(lead);
     try {
       const response = await kipps.triggerWorkflow(payload);
