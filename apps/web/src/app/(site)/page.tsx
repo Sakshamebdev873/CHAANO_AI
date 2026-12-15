@@ -26,11 +26,11 @@ const STEPS = [
 
 const JOBS = [
   ["Talks like your best telecaller", "Short Hinglish turns with tap-to-answer buttons. It asks what a good rep asks, and stops when the lead wants a person."],
-  ["Calls when the chat goes quiet", "No reply for a day? A voice agent calls in Hindi or Hinglish."],
+  ["Calls when the chat goes quiet", "No reply within the hour? A voice agent calls in Hindi or Hinglish."],
   ["Merges duplicates", "Same buyer from the form and the sheet becomes one contact."],
   ["Escalates if the rep is busy", "No “Call kar liya” tap in 15 minutes, the card goes to a backup rep."],
-  ["Re-scores cold leads", "Buyers take 12–18 months. A monthly nudge, and a reply sends them back through scoring."],
-  ["Logs everything", "Every lead, score, call outcome and transcript lands in a Google Sheet you can audit."],
+  ["Knows the project", "Price, carpet area, possession and RERA come from your brochure. Anything else, or a buyer who wants to bargain, goes to a person."],
+  ["Logs everything", "Every lead, score, message, call and rep action lands on the lead's timeline in the dashboard; Kipps keeps the full chat."],
   ["Decides with rules you can read", "The model extracts; fixed rules decide. Junk first, then a booked visit, then a score of 76 or more and a timeline under three months."],
 ] as const;
 
@@ -195,7 +195,7 @@ export default function Home() {
               It does the dull part of pre-sales, <em>on every lead, at any hour.</em>
             </h2>
             <p className="lede">
-              Seven jobs a pre-sales telecaller does by hand today. All of them run inside one Kipps.AI and n8n workflow, so your
+              Seven jobs a pre-sales telecaller does by hand today. Kipps.AI runs the chats, calls and contacts; our API keeps the score and the timers, so your
               team has nothing new to log in to.
             </p>
           </div>
@@ -282,7 +282,7 @@ export default function Home() {
           </form>
           <footer className="foot">
             <span>Chhaano · AI pre-sales for real estate</span>
-            <span>Runs on Kipps.AI, with n8n for the glue.</span>
+            <span>Runs on Kipps.AI, with an Express API for the rules.</span>
             <span>Kipps.AI Agentic AI Hackathon, Season 2 · Sales track</span>
           </footer>
         </div>
