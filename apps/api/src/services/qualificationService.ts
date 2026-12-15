@@ -59,7 +59,12 @@ function nextStage(lead: Lead, result: ScoreResult, hasVisit: boolean, optout: b
   }
 }
 
-async function findOrCreateLead(e164: string, q: QualificationPayload): Promise<{ lead: Lead; created: boolean }> {
+/** The lead for this phone, or a new one for a buyer who messaged the Kipps number first. */
+export async function findOrCreateLead(
+  e164: string,
+  q: { name?: string | null },
+  via = "save_qualification",
+): Promise<{ lead: Lead; created: boolean }> {
   const existing = await prisma.lead.findUnique({ where: { phone: e164 } });
   if (existing) return { lead: existing, created: false };
   // A buyer who messaged the Kipps number first (click-to-WhatsApp): they started the chat, so they opted in.
@@ -72,10 +77,10 @@ async function findOrCreateLead(e164: string, q: QualificationPayload): Promise<
         consentSource: "whatsapp:inbound",
         consentAt: new Date(),
         stage: "QUALIFYING",
-        enquiries: { create: { source: "whatsapp", raw: { via: "save_qualification" } } },
+        enquiries: { create: { source: "whatsapp", raw: { via } } },
       },
     });
-    await prisma.event.create({ data: { leadId: lead.id, type: "lead.created", payload: { sources: ["whatsapp"], via: "save_qualification" } } });
+    await prisma.event.create({ data: { leadId: lead.id, type: "lead.created", payload: { sources: ["whatsapp"], via } } });
     return { lead, created: true };
   } catch {
     // Lost a race with another create for the same phone.
@@ -101,8 +106,16 @@ export async function saveQualification(
 
   // A slot booked in an earlier save still counts: a later save without it must not drop the visit.
   const visitText = q.visit_slot ?? lead.visitSlotText ?? undefined;
+  // Same for the other answers: the agent saves twice per chat, and the second save often carries only
+  // what changed ("payment plan bhejo"). Without these a WARM lead fell to COLD and lost its nurture.
+  const known = {
+    timeline: q.timeline ?? (lead.timelineMonths != null ? `${lead.timelineMonths} months` : undefined),
+    loan_status: q.loan_status ?? lead.loanStatus ?? undefined,
+    decision_maker: q.decision_maker ?? lead.decisionMaker ?? undefined,
+    purpose: q.purpose ?? lead.purpose ?? undefined,
+  };
   const signals = signalsFromQualification(
-    { ...q, visit_slot: visitText },
+    { ...q, ...known, visit_slot: visitText },
     { source: lead.sources[0], enquiryCount: lead.enquiryCount, budget: lead.budget, bhk: lead.bhk, location: lead.location },
   );
   const result = scoreLead(signals);
