@@ -3,6 +3,7 @@ import {
   DEMO_PROJECT,
   budgetFit,
   detectDisqualifier,
+  parseCarpet,
   parseDecisionMaker,
   parseFinancing,
   parseTimeline,
@@ -209,5 +210,108 @@ describe("parsers", () => {
     expect(budgetFit(2e7)).toBe("near");
     expect(budgetFit(undefined)).toBe("unknown");
     expect(DEMO_PROJECT.budgetMinInr).toBe(70e5);
+  });
+});
+
+describe("review fixes (15 Dec): filler visit slots", () => {
+  it.each([false, "no", "No.", "not booked yet", "not yet", "pending", "TBD", "abhi nahi", "nahi"])("visit_slot %j is not a booked visit", (slot) => {
+    const q = qualificationPayloadSchema.parse({ phone: "+919812345678", visit_slot: slot });
+    expect(q.visit_slot).toBeUndefined();
+    expect(qualify({ visit_slot: slot, timeline: "8 months" }).tier).not.toBe("HOT");
+  });
+
+  it("a real slot still counts", () => {
+    expect(qualificationPayloadSchema.parse({ phone: "+919812345678", visit_slot: "Sat 21 Dec, 11am" }).visit_slot).toBe("Sat 21 Dec, 11am");
+  });
+
+  it.each(["not interested", "no, not soon", "nahi, abhi nahi"])("visit_intent %j is not 'will visit'", (intent) => {
+    const q = qualificationPayloadSchema.parse({ phone: "+919812345678", visit_intent: intent });
+    expect(signalsFromQualification(q).visitSoon).toBe(false);
+  });
+});
+
+describe("review fixes (15 Dec): disqualifiers", () => {
+  it.each([
+    "not a broker",
+    "no brokers please",
+    "broker nahi hoon",
+    "currently on rent, want to buy",
+    "rent pe rehta hoon, ab khareedna hai",
+    "mujhe rent nahi chahiye, buy karna hai",
+    "kiraye pe rehte hain, apna flat lena hai",
+    "not in pune right now (NRI)",
+    "don't contact me on weekends",
+  ])("%j is not a disqualifier", (text) => {
+    expect(detectDisqualifier(text)).toBeUndefined();
+  });
+
+  it.each([
+    ["main broker hoon", "broker"],
+    ["rent pe chahiye", "rent"],
+    ["looking for a rental flat", "rent"],
+    ["Bangalore mein chahiye, other city", "other_city"],
+  ])("%j is still %s", (text, dq) => {
+    expect(detectDisqualifier(text)).toBe(dq);
+  });
+
+  it.each(["STOP", "stop.", "Stop please", "please stop messaging", "band karo", "message mat bhejo", "मैसेज मत भेजो", "don't message me"])(
+    "%j is an opt-out",
+    (text) => {
+      expect(detectDisqualifier(text)).toBe("optout");
+    },
+  );
+
+  it("a buyer who rents nearby gets the bonus, not JUNK", () => {
+    const r = qualify({ notes: "kiraye pe rehte hain, apna flat lena hai", visit_slot: "Sat 11am" });
+    expect(r.tier).toBe("HOT");
+    expect(r.signals.find((s) => s.key === "motivation")?.why).toBe("rents nearby");
+  });
+});
+
+describe("review fixes (15 Dec): parsers", () => {
+  it.each([
+    ["6 months to 1 year", 12],
+    ["within 15 days", 1],
+    ["15 din mein", 1],
+    ["45 days", 2],
+    ["next month", 1],
+    ["agle mahine", 1],
+  ])("timeline %s → %s", (raw, months) => {
+    expect(parseTimeline(raw)).toBe(months);
+  });
+
+  it("timeline stays fast on huge input", () => {
+    const t0 = Date.now();
+    parseTimeline("1".repeat(30_000));
+    expect(Date.now() - t0).toBeLessThan(200);
+  });
+
+  it("negated financing is not pre-approved", () => {
+    expect(parseFinancing("not pre-approved")).not.toBe("pre_approved");
+    expect(parseFinancing("loan not sanctioned yet")).not.toBe("pre_approved");
+  });
+
+  it("'main khud decide karunga' is self", () => {
+    expect(parseDecisionMaker("main khud decide karunga")).toBe("self");
+    expect(parseDecisionMaker("wife decide karegi")).toBe("joint_absent");
+  });
+
+  it("an unknown source can't poison the score", () => {
+    const r = scoreLead({ source: "constructor", replied: true });
+    expect(Number.isFinite(r.score)).toBe(true);
+  });
+
+  it("10 BHK is not 1 BHK, and a one-letter locality matches nothing", () => {
+    const spec = (s: Parameters<typeof scoreLead>[0]) => scoreLead(s).signals.find((x) => x.key === "specificity")!;
+    expect(spec({ bhk: "10 BHK" }).why).toContain("10 BHK");
+    expect(spec({ locality: "a" }).points).toBe(1);
+  });
+
+  it.each([
+    ["12000 sqft", 12000],
+    ["around 1100 sq ft", 1100],
+    ["₹80,00,000 budget, 950 sqft", 950],
+  ])("carpet %s → %d", (raw, sqft) => {
+    expect(parseCarpet(raw)).toBe(sqft);
   });
 });

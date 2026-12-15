@@ -4,6 +4,7 @@ import { KippsError, kipps } from "../lib/kipps.js";
 import { logger } from "../lib/logger.js";
 import { mapLimit } from "../lib/mapLimit.js";
 import { prisma } from "../lib/prisma.js";
+import { sendLeadOpener } from "./followUpService.js";
 import { toKippsContact, toKippsPayload } from "./leadService.js";
 
 export type SyncOutcome = "synced" | "skipped:simulated" | "skipped:junk" | "skipped:no_consent" | "skipped:not_configured" | "skipped:missing" | "failed";
@@ -68,6 +69,15 @@ export async function syncLeadToKipps(leadId: string, opts: { contactDone?: bool
 
   if (!synced) return "failed";
   await prisma.lead.update({ where: { id: lead.id }, data: { kippsSyncedAt: new Date() } });
+
+  // A new lead hears from us first (lead_opener); Riya answers their reply. Never on a field refresh.
+  if (!opts.contactOnly) {
+    try {
+      await sendLeadOpener(lead);
+    } catch (err) {
+      logger.error({ leadId, err }, "lead opener crashed");
+    }
+  }
   return "synced";
 }
 

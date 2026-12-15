@@ -26,6 +26,12 @@ const schema = z.object({
   KIPPS_POLL_SECONDS: z.coerce.number().int().min(10).default(60),
   /** Approved WhatsApp template for the hot-buyer card. Until it exists, cards are logged, not sent. */
   KIPPS_REP_CARD_TEMPLATE: optional,
+  /**
+   * First WhatsApp to a new consenting lead from the form or an upload (`lead_opener`). Unset = no opener
+   * (leave it unset if a Kipps workflow sends its own). OPENER_DAILY_CAP bounds the paid marketing sends per 24 h.
+   */
+  KIPPS_OPENER_TEMPLATE: optional,
+  OPENER_DAILY_CAP: z.coerce.number().int().min(0).default(50),
   /** Buyer-side templates (#10, #11, #12). Each one unset = that message is logged on the timeline, not sent. */
   KIPPS_VISIT_CONFIRM_TEMPLATE: optional,
   KIPPS_VISIT_REMINDER_TEMPLATE: optional,
@@ -33,6 +39,8 @@ const schema = z.object({
   KIPPS_PRECALL_TEMPLATE: optional,
   /** Hours before the visit that the reminder goes out. */
   VISIT_REMINDER_HOURS: z.coerce.number().positive().default(24),
+  /** Minutes after the opener with no reply from the buyer before the voice call (precall_notice, then the call). */
+  NO_REPLY_CALL_MINUTES: z.coerce.number().positive().default(60),
   /** Hours after a lead turns WARM that the nurture message goes out. */
   NURTURE_DELAY_HOURS: z.coerce.number().positive().default(72),
   /** Demo: every follow-up fires this many minutes after it is planned, whatever the visit date. */

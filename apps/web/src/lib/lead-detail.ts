@@ -68,6 +68,7 @@ export const EVENT_TEXT: Record<string, string> = {
   "followup.planned": "Follow-up planned",
   "followup.skipped": "Follow-up skipped",
   "call.started": "Voice call started",
+  "call.logged": "Voice call ready (voicebot not connected yet)",
   "call.failed": "Voice call failed",
 };
 
@@ -76,12 +77,14 @@ export function eventDetail(e: LeadDetail["events"][number]): string {
   if (e.type === "qual.saved") return `${p.tier} · score ${p.score}${p.kippsTier ? ` · Kipps said ${p.kippsTier}` : ""}`;
   if (e.type === "lead.merged") return `enquiry #${p.enquiryCount} from ${(p.sources as string[] | undefined)?.join(", ")}`;
   if (e.type === "kipps.skipped") return String(p.reason ?? "");
-  if (e.type === "followup.planned") return `${String(p.kind).replace("_", " ")} · ${when.format(new Date(String(p.dueAt)))}`;
-  if (e.type === "followup.skipped") return `${String(p.kind).replace("_", " ")} · ${String(p.reason ?? "")}`;
-  if (e.type === "template.undelivered" && p.message) return `${String(p.kind ?? "").replace("_", " ")} · ${String(p.message)}`;
-  if (e.type.startsWith("template.") && p.kind && !p.message) return String(p.kind).replace("_", " ");
+  if (e.type === "followup.planned") return `${String(p.kind).replace(/_/g, " ")} · ${when.format(new Date(String(p.dueAt)))}`;
+  if (e.type === "followup.skipped") return `${String(p.kind).replace(/_/g, " ")} · ${String(p.reason ?? "")}`;
+  if (e.type === "template.undelivered" && p.message) return `${String(p.kind ?? "").replace(/_/g, " ")} · ${String(p.message)}`;
+  if (e.type === "template.logged" && p.reason === "daily_cap") return `${String(p.kind ?? "").replace(/_/g, " ")} · held back, ${String(p.cap)} sent in the last 24 h`;
+  if (e.type.startsWith("template.") && p.kind && !p.message) return String(p.kind).replace(/_/g, " ");
   if (e.type === "card.undelivered" && p.message) return String(p.message);
   if (e.type.startsWith("escalation.") && p.rep) return String(p.rep);
+  if (e.type === "call.failed") return [p.body ?? p.message, p.via].filter(Boolean).map(String).join(" · ");
   if (e.type.endsWith(".failed") && p.message) return String(p.message);
   return "";
 }

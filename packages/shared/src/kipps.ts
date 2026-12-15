@@ -63,6 +63,10 @@ export function toKippsSource(source: string | undefined): KippsContactSource {
 
 const UNIT: Record<string, number> = {
   cr: 1e7,
+  crs: 1e7,
+  karod: 1e7,
+  karor: 1e7,
+  karore: 1e7,
   crore: 1e7,
   crores: 1e7,
   l: 1e5,
@@ -79,12 +83,28 @@ const UNIT: Record<string, number> = {
  */
 export function parseBudgetInr(raw: string | null | undefined): number | undefined {
   if (!raw) return undefined;
-  const text = romanizeHindi(raw).replace(/₹|rs\.?|inr/g, "").replace(/,/g, "").trim();
-  const last = [...text.matchAll(/(\d+(?:\.\d+)?)\s*(crores?|cr|lakhs?|lacs?|lac|l|k)?(?![a-z])/g)].at(-1);
-  if (!last) return undefined;
+  const text = romanizeHindi(raw).replace(/₹|\brs\.?(?=\s|\d|$)|\binr\b/g, "").replace(/,/g, "").trim();
+  const nums = [...text.matchAll(/(\d+(?:\.\d+)?)\s*(crores?|crs?|karore?|karod|lakhs?|lacs?|lac|l|k)?(?![a-z])/g)];
+  if (nums.length === 0) return undefined;
 
+  // The last amount with a unit wins, so "80 lakh, 3 BHK" or "80 lakh till dec 2025" reads 80 lakh.
   // In "60-80L" the unit on the last number covers the whole range.
-  const unit = last[2] ? (UNIT[last[2]] ?? 1) : 1;
-  const value = Number(last[1]) * unit;
-  return Number.isFinite(value) && value > 0 ? Math.round(value) : undefined;
+  const withUnit = nums.filter((m) => m[2]);
+  let value: number;
+  if (withUnit.length > 0) {
+    const last = withUnit.at(-1)!;
+    value = Number(last[1]) * (UNIT[last[2]!] ?? 1);
+    // "1 crore 20 lakh" is one amount: a lakh part right after a crore part adds to it.
+    const prev = withUnit.at(-2);
+    const between = prev ? text.slice(prev.index + prev[0].length, last.index) : "";
+    if (prev && UNIT[prev[2]!] === 1e7 && UNIT[last[2]!] === 1e5 && Number(last[1]) < 100 && /^\s*(and|aur|\+)?\s*$/.test(between)) {
+      value += Number(prev[1]) * 1e7;
+    }
+  } else {
+    // A bare "90" or "80-90" answering a budget question means lakhs; "7500000" is already rupees.
+    const n = Number(nums.at(-1)![1]);
+    value = n >= 10 && n < 1000 ? n * 1e5 : n;
+  }
+  // Over ₹100 Cr is a typo or a joke, not a home buyer.
+  return Number.isFinite(value) && value > 0 && value <= 1e9 ? Math.round(value) : undefined;
 }

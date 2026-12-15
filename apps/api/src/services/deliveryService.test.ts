@@ -35,3 +35,14 @@ describe("metaError + failureText", () => {
     expect(svc.failureText(null)).toBe("Meta did not deliver it");
   });
 });
+
+describe("kippsTime", () => {
+  it("reads Kipps' zone-less created_at as UTC", () => {
+    expect(kippsLib.kippsTime("2026-12-14T18:07:55.179871")?.toISOString()).toBe("2026-12-14T18:07:55.179Z");
+  });
+  it("keeps an explicit zone", () => {
+    expect(kippsLib.kippsTime("2026-12-14T23:37:55+05:30")?.toISOString()).toBe("2026-12-14T18:07:55.000Z");
+    expect(kippsLib.kippsTime("2026-12-14T18:07:55Z")?.toISOString()).toBe("2026-12-14T18:07:55.000Z");
+  });
+  it.each([null, "", "nope", 42])("%j → null", (raw) => expect(kippsLib.kippsTime(raw)).toBeNull());
+});

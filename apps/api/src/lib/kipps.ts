@@ -100,6 +100,13 @@ export function metaError(raw: unknown): KippsMessageStatus["error"] {
   return { code: null, title: String(raw).slice(0, 200) };
 }
 
+/** "2026-12-14T18:07:55.179871" (UTC, no zone, as Kipps writes it) → Date. A string with a zone keeps it. */
+export function kippsTime(raw: unknown): Date | null {
+  if (typeof raw !== "string" || !raw) return null;
+  const ms = Date.parse(/[zZ]|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : `${raw}Z`);
+  return Number.isFinite(ms) ? new Date(ms) : null;
+}
+
 const TEMPLATE_CACHE_MS = 5 * 60_000;
 let templateCache: { agentId: string; at: number; list: KippsWhatsappTemplate[] } | null = null;
 
@@ -371,6 +378,30 @@ export const kipps = {
       }
     }
     return out;
+  },
+
+  /**
+   * When the buyer last wrote to our WhatsApp agent (a message with role "user"), or null if never, among
+   * the last messages Kipps returns. Kipps gives created_at in UTC without a zone.
+   */
+  lastBuyerMessageAt: async (phone: string): Promise<Date | null> => {
+    const agentId = env.KIPPS_WHATSAPP_AGENT_ID;
+    if (!agentId) throw new KippsError("KIPPS_WHATSAPP_AGENT_ID is not set");
+    const digits = phone.replace(/\D/g, "").slice(-10);
+    const url = new URL(api("/integrations/whatsapp-conversation-by-number/"));
+    url.searchParams.set("agent", agentId);
+    url.searchParams.set("search", digits);
+    const res = await request<{ results?: Array<{ phone_number?: string; messages?: Array<Record<string, unknown>> }> }>(url.toString());
+    let last: Date | null = null;
+    for (const c of res?.results ?? []) {
+      if (!String(c.phone_number ?? "").replace(/\D/g, "").endsWith(digits)) continue;
+      for (const m of c.messages ?? []) {
+        if (m.role !== "user") continue;
+        const at = kippsTime(m.created_at);
+        if (at && (!last || at > last)) last = at;
+      }
+    }
+    return last;
   },
 
   /** Outbound voice call (no-reply fallback). room_name must be unique per call. Confirm in P0-5. */

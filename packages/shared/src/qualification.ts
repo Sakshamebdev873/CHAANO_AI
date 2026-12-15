@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { parseBudgetInr } from "./kipps";
 import {
+  PAYS_RENT,
   type Disqualifier,
   type LeadSignals,
   detectDisqualifier,
@@ -19,10 +20,18 @@ const text = z
   .union([z.string(), z.number(), z.boolean(), z.null()])
   .optional()
   .transform((v) => {
-    if (v === null || v === undefined) return undefined;
+    if (v === null || v === undefined || v === false) return undefined;
     const s = String(v).trim();
     return BLANK.test(s) ? undefined : s.slice(0, 500);
   });
+
+/** "no", "not booked yet", "pending"... in a slot field mean no visit, not a slot called "no". */
+const NO_SLOT = /^(no|nope|nahi|nahin|false|pending|tbd|tba|later|baad mein|abhi nahi|not (yet|booked|scheduled|fixed|decided)( yet)?)[.!]*$/i;
+const slot = text.transform((s) => (s === undefined || NO_SLOT.test(s) ? undefined : s));
+
+/** "not interested", "no, not soon", "abhi nahi" do not mean "will visit". */
+const NOT_COMING = /^(no|nope|nahi|nahin)\b|not (interested|soon|now|sure|coming|planning)|abhi nahi|nahi aa/i;
+const COMING = /soon|jaldi|weekend|aaunga|aayenge|will (visit|come)|yes|haan|interested/i;
 
 const flag = z
   .union([z.boolean(), z.string(), z.number(), z.null()])
@@ -66,7 +75,7 @@ export const qualificationPayloadSchema = z
     /** "ready to move", "under construction", "koi bhi" */
     possession: text,
     /** The booked slot, as the agent wrote it ("Sat 21 Dec, 11am") or ISO. */
-    visit_slot: text,
+    visit_slot: slot,
     /** Said they will come, no slot yet. */
     visit_intent: text,
     nri: flag,
@@ -102,7 +111,7 @@ export function signalsFromQualification(
   q: QualificationPayload,
   lead: { source?: string; enquiryCount?: number; budget?: string | null; bhk?: string | null; location?: string | null } = {},
 ): LeadSignals {
-  const visitSoon = Boolean(q.visit_intent && /soon|jaldi|weekend|aaunga|aayenge|will (visit|come)|yes|haan|interested/i.test(q.visit_intent));
+  const visitSoon = Boolean(q.visit_intent && !NOT_COMING.test(q.visit_intent) && COMING.test(q.visit_intent));
   return {
     timeline: parseTimeline(q.timeline),
     budgetInr: parseBudgetInr(q.budget) ?? parseBudgetInr(lead.budget),
@@ -120,7 +129,7 @@ export function signalsFromQualification(
     source: lead.source,
     enquiryCount: lead.enquiryCount,
     motivation: parseMotivation(q.purpose),
-    rentsNearby: q.rents_nearby ?? /rent se|kiray[ae] (se|pe reh)|rents nearby/i.test(`${q.purpose ?? ""} ${q.notes ?? ""}`),
+    rentsNearby: q.rents_nearby ?? PAYS_RENT.test(`${q.purpose ?? ""} ${q.notes ?? ""}`.toLowerCase()),
     isNri: q.nri ?? false,
     disqualifier: disqualifierOf(q),
   };

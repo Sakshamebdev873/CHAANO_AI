@@ -7,6 +7,7 @@ Object.assign(process.env, {
   FOLLOWUP_DEMO_MINUTES: "",
   VISIT_REMINDER_HOURS: "24",
   NURTURE_DELAY_HOURS: "72",
+  NO_REPLY_CALL_MINUTES: "60",
   PROJECT_NAME: "Demo Heights",
   PROJECT_ADDRESS: "Survey No. 12, Wakad, Pune 411057",
   PROJECT_RERA: "P52100000000",
@@ -74,6 +75,14 @@ describe("templateParams", () => {
     expect(mod.templateParams("warm_nurture", { ...lead, bhk: null, firstName: null })).toEqual(["ji", "Demo Heights", "10:80:10 plan", "Dec 2028", "P52100000000"]);
   });
 
+  it("lead_opener: name, what they enquired about", () => {
+    expect(mod.templateParams("lead_opener", lead)).toEqual(["Rahul", "Demo Heights"]);
+    expect(mod.templateParams("lead_opener", { ...lead, project: "Skyline Towers", location: "Baner" })).toEqual(["Rahul", "Skyline Towers, Baner"]);
+    expect(mod.templateParams("lead_opener", { ...lead, location: "Wakad" })).toEqual(["Rahul", "Demo Heights, Wakad"]);
+    expect(mod.templateParams("lead_opener", { ...lead, project: "Demo Heights Wakad", location: "wakad" })[1]).toBe("Demo Heights Wakad");
+    expect(mod.templateParams("lead_opener", { ...lead, firstName: " ", project: null, location: null })).toEqual(["ji", "Demo Heights"]);
+  });
+
   it("precall_notice: name, project", () => {
     expect(mod.templateParams("precall_notice", lead)).toEqual(["Rahul", "Demo Heights"]);
   });
@@ -91,6 +100,10 @@ describe("followUpDue", () => {
   it("no parsed visit time, or a past one: no reminder", () => {
     expect(mod.followUpDue("visit_reminder", { visitSlot: null }, NOW)).toBeNull();
     expect(mod.followUpDue("visit_reminder", { visitSlot: ist("2026-12-13T11:00:00") }, NOW)).toBeNull();
+  });
+
+  it("no-reply call NO_REPLY_CALL_MINUTES after the opener (default 60)", () => {
+    expect(mod.followUpDue("no_reply_call", { visitSlot: null }, NOW)?.getTime()).toBe(NOW.getTime() + 60 * 60_000);
   });
 
   it("nurture 72 h after turning warm", () => {

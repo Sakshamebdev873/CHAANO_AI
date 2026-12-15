@@ -10,10 +10,12 @@ import { prisma } from "../lib/prisma.js";
  * A template whose env name is unset is written to the lead's timeline instead, like the rep card.
  */
 
-export type TemplateKind = "visit_confirmation" | "visit_reminder" | "warm_nurture" | "precall_notice";
-type Planned = Extract<TemplateKind, "visit_reminder" | "warm_nurture">;
+export type TemplateKind = "lead_opener" | "visit_confirmation" | "visit_reminder" | "warm_nurture" | "precall_notice";
+/** Follow-ups the worker runs when due: two templates, and the voice call for a buyer who never replied (#12). */
+type Planned = Extract<TemplateKind, "visit_reminder" | "warm_nurture"> | "no_reply_call";
 
 const templateName: Record<TemplateKind, () => string | undefined> = {
+  lead_opener: () => env.KIPPS_OPENER_TEMPLATE,
   visit_confirmation: () => env.KIPPS_VISIT_CONFIRM_TEMPLATE,
   visit_reminder: () => env.KIPPS_VISIT_REMINDER_TEMPLATE,
   warm_nurture: () => env.KIPPS_NURTURE_TEMPLATE,
@@ -101,10 +103,22 @@ const timeText = (d: Date) => istTime.format(d).toUpperCase();
 
 const bhkText = (bhk: string | null) => (!bhk ? null : /bhk/i.test(bhk) ? bhk.replace(/\s*bhk/i, " BHK").trim() : `${bhk} BHK`);
 
+/** What the buyer enquired about, as lead_opener's {{2}} quotes it: "Demo Heights, Wakad". */
+function enquiryAbout(lead: Partial<Pick<Lead, "project" | "location">>): string {
+  const project = lead.project?.trim() || env.PROJECT_NAME;
+  const location = lead.location?.trim();
+  return location && !project.toLowerCase().includes(location.toLowerCase()) ? `${project}, ${location}` : project;
+}
+
 /** Body parameters in the order the approved templates number them ({{1}}, {{2}}, ...). */
-export function templateParams(kind: TemplateKind, lead: Pick<Lead, "firstName" | "visitSlot" | "visitSlotText" | "bhk">): string[] {
+export function templateParams(
+  kind: TemplateKind,
+  lead: Pick<Lead, "firstName" | "visitSlot" | "visitSlotText" | "bhk"> & Partial<Pick<Lead, "project" | "location">>,
+): string[] {
   const name = lead.firstName?.trim() || "ji";
   switch (kind) {
+    case "lead_opener":
+      return [name, enquiryAbout(lead)];
     case "visit_confirmation":
       return [env.PROJECT_NAME, lead.visitSlotText ?? "", env.PROJECT_ADDRESS, env.PROJECT_RERA];
     case "visit_reminder":
@@ -119,6 +133,7 @@ export function templateParams(kind: TemplateKind, lead: Pick<Lead, "firstName" 
 /** When a planned follow-up is due, or null when it should not be planned at all. */
 export function followUpDue(kind: Planned, lead: Pick<Lead, "visitSlot">, now = new Date()): Date | null {
   if (env.FOLLOWUP_DEMO_MINUTES) return new Date(now.getTime() + env.FOLLOWUP_DEMO_MINUTES * 60_000);
+  if (kind === "no_reply_call") return new Date(now.getTime() + env.NO_REPLY_CALL_MINUTES * 60_000);
   if (kind === "warm_nurture") return new Date(now.getTime() + env.NURTURE_DELAY_HOURS * 3_600_000);
   if (!lead.visitSlot || lead.visitSlot.getTime() <= now.getTime()) return null;
   const due = lead.visitSlot.getTime() - env.VISIT_REMINDER_HOURS * 3_600_000;
@@ -147,6 +162,80 @@ export async function sendBuyerTemplate(lead: Lead, kind: TemplateKind): Promise
     logger.error({ leadId: lead.id, kind, message, body }, "buyer template failed");
     await prisma.event.create({ data: { leadId: lead.id, type: "template.failed", payload: { kind, template: name, message, body } } });
     return { outcome: "failed", error: message };
+  }
+}
+
+export type OpenerOutcome = SendOutcome | "skipped:not_new" | "skipped:not_configured" | "skipped:daily_cap";
+
+/**
+ * The first WhatsApp to a new lead from the form or an upload (#4): lead_opener, then Riya takes the reply.
+ * Only a NEW lead gets it, once: the claim flips NEW → CONTACTED before sending, so a repeat enquiry or two
+ * syncs at once never send it twice. A failed send puts the lead back to NEW, so its next enquiry retries.
+ * The caller has already checked consent, junk and simulated.
+ */
+export async function sendLeadOpener(lead: Lead, now = new Date()): Promise<OpenerOutcome> {
+  if (lead.stage !== "NEW") return "skipped:not_new";
+  if (!env.KIPPS_OPENER_TEMPLATE || !env.KIPPS_WHATSAPP_AGENT_ID || !kipps.isConfigured()) return "skipped:not_configured";
+
+  const sentToday = await prisma.event.count({
+    where: { type: "template.sent", createdAt: { gte: new Date(now.getTime() - 86_400_000) }, payload: { path: ["kind"], equals: "lead_opener" } },
+  });
+  if (sentToday >= env.OPENER_DAILY_CAP) {
+    await prisma.event.create({ data: { leadId: lead.id, type: "template.logged", payload: { kind: "lead_opener", reason: "daily_cap", cap: env.OPENER_DAILY_CAP } } });
+    return "skipped:daily_cap";
+  }
+
+  const claimed = await prisma.lead.updateMany({ where: { id: lead.id, stage: "NEW" }, data: { stage: "CONTACTED" } });
+  if (claimed.count === 0) return "skipped:not_new";
+
+  const result = await sendBuyerTemplate(lead, "lead_opener");
+  if (result.outcome !== "sent") await prisma.lead.updateMany({ where: { id: lead.id, stage: "CONTACTED" }, data: { stage: "NEW" } });
+  // No reply by then → precall_notice + voice call (the worker checks for a reply first).
+  else await plan(lead, "no_reply_call", now);
+  return result.outcome;
+}
+
+export type CallOutcome = "started" | "failed" | "not_configured" | "not_callable";
+
+/**
+ * The buyer never answered: tell them a call is coming (precall_notice), then call with the Kipps voicebot.
+ * The pre-call message failing never blocks the call. Every outcome lands on the timeline.
+ */
+export async function startNoReplyCall(lead: Lead, via: string): Promise<{ outcome: CallOutcome; precall?: SendOutcome; error?: string; status?: number | null }> {
+  if (!lead.consentAt || lead.stage === "OPTOUT" || lead.stage === "JUNK" || lead.isSimulated) return { outcome: "not_callable" };
+  if (!env.KIPPS_VOICEBOT_ID || !kipps.isConfigured()) {
+    await prisma.event.create({ data: { leadId: lead.id, type: "call.logged", payload: { via, reason: "voicebot_not_configured" } } });
+    return { outcome: "not_configured" };
+  }
+  const precall = (await sendBuyerTemplate(lead, "precall_notice")).outcome;
+  try {
+    const call = await kipps.phoneCall(lead.phone);
+    await prisma.event.create({ data: { leadId: lead.id, type: "call.started", payload: { via, response: (call ?? null) as never } } });
+    return { outcome: "started", precall };
+  } catch (err) {
+    // Kipps says why in the body (e.g. no calling number on the account): keep it for the timeline.
+    const detail =
+      err instanceof KippsError
+        ? { message: err.message, status: err.status ?? null, body: err.body != null ? JSON.stringify(err.body).slice(0, 500) : null }
+        : { message: String(err), status: null };
+    logger.error({ leadId: lead.id, ...detail }, "voice call failed");
+    await prisma.event.create({ data: { leadId: lead.id, type: "call.failed", payload: { via, ...detail } } });
+    return { outcome: "failed", precall, error: detail.message, status: detail.status };
+  }
+}
+
+/**
+ * Did the buyer reply since `since`? Our stage moving past CONTACTED means Riya saved answers. Before that,
+ * Kipps' conversation shows any message the buyer sent ("Haan, details bhejo" too). Null = could not tell.
+ */
+async function buyerReplied(lead: Lead, since: Date): Promise<boolean | null> {
+  if (lead.stage !== "CONTACTED") return true;
+  try {
+    const last = await kipps.lastBuyerMessageAt(lead.phone);
+    return Boolean(last && last.getTime() >= since.getTime());
+  } catch (err) {
+    logger.warn({ leadId: lead.id, err: err instanceof Error ? err.message : String(err) }, "reply check failed");
+    return null;
   }
 }
 
@@ -207,6 +296,22 @@ export async function sendDueFollowUps(now = new Date()): Promise<number> {
     if (stale) {
       await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: stale } });
       await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind: f.kind, reason: stale } } });
+      continue;
+    }
+
+    if (f.kind === "no_reply_call") {
+      // Never call a buyer who answered. Could not check = do not call either.
+      const replied = await buyerReplied(lead, f.createdAt);
+      if (replied !== false) {
+        const reason = replied ? "buyer_replied" : "reply_check_failed";
+        await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: reason } });
+        await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind: f.kind, reason } } });
+        continue;
+      }
+      const call = await startNoReplyCall(lead, "no_reply_timer");
+      const status = call.outcome === "started" ? "SENT" : call.outcome === "not_configured" ? "LOGGED" : call.outcome === "not_callable" ? "SKIPPED" : "FAILED";
+      await prisma.followUp.update({ where: { id: f.id }, data: { status, sentAt: new Date(), error: call.error ?? (call.outcome === "started" ? null : call.outcome) } });
+      sent++;
       continue;
     }
 

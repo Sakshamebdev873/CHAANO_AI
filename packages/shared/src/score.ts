@@ -155,7 +155,7 @@ function scoreSignals(s: LeadSignals, project: ProjectProfile): { signals: Signa
   // 6. Requirement specificity (8): a BHK we have +3, carpet area +2, a locality we cover +3 (+1 if elsewhere)
   let spec = 0;
   const specWhy: string[] = [];
-  const bhk = s.bhk?.match(/\d/)?.[0];
+  const bhk = s.bhk?.match(/\d+/)?.[0];
   if (bhk && project.bhks.includes(bhk)) {
     spec += 3;
     specWhy.push(`${bhk} BHK`);
@@ -168,7 +168,7 @@ function scoreSignals(s: LeadSignals, project: ProjectProfile): { signals: Signa
     specWhy.push(`${s.carpetSqft} sq ft`);
   }
   const loc = s.locality?.toLowerCase().trim();
-  if (loc && project.localities.some((l) => loc.includes(l) || l.includes(loc))) {
+  if (loc && project.localities.some((l) => loc.includes(l) || (loc.length >= 3 && l.includes(loc)))) {
     spec += 3;
     specWhy.push(s.locality as string);
   } else if (loc) {
@@ -196,7 +196,8 @@ function scoreSignals(s: LeadSignals, project: ProjectProfile): { signals: Signa
   // 9. Source (5) + repeat enquiry (+2, our assumption)
   const src = s.source?.toLowerCase() ?? "";
   const repeat = (s.enquiryCount ?? 1) >= 2;
-  add("source", "Source", 5, (SOURCE_POINTS[src] ?? 2) + (repeat ? 2 : 0), `${src || "unknown"}${repeat ? `, enquired ${s.enquiryCount} times` : ""}`);
+  const srcPoints = Object.hasOwn(SOURCE_POINTS, src) ? SOURCE_POINTS[src]! : 2; // a plain lookup would find "constructor"
+  add("source", "Source", 5, srcPoints + (repeat ? 2 : 0), `${src || "unknown"}${repeat ? `, enquired ${s.enquiryCount} times` : ""}`);
 
   // 10. Motivation (3). "Rents nearby" is +3 (our modifier).
   const mot = s.motivation === "life_event" ? 3 : s.motivation === "investment" ? 2 : 0;
@@ -277,15 +278,22 @@ const lower = (raw: string | null | undefined) => (raw ?? "").toLowerCase().trim
 export function parseTimeline(raw: string | number | null | undefined): number | "browsing" | undefined {
   if (raw === null || raw === undefined || raw === "") return undefined;
   if (typeof raw === "number") return raw;
-  const text = romanizeHindi(lower(raw));
+  const text = romanizeHindi(lower(raw).slice(0, 300)); // the range regex backtracks on long digit runs
   if (/brows|just (looking|checking)|price (dekh|check)|sirf dekh|bas dekh|abhi nahi|not (now|sure)|no plan/.test(text)) return "browsing";
-  if (/immediate|turant|asap|right away|this month|is mahine|ready to buy/.test(text)) return 1;
-  const units = "(week|hafte|hafta|month|mahin|mahee|mnth|year|saal|sal\\b|yr)";
-  const range = text.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(?:-|–|to|se)\\s*(\\d+(?:\\.\\d+)?)\\s*${units}?`));
+  if (/immediate|turant|asap|right away|this month|is mahine|next month|agle mahine|ready to buy/.test(text)) return 1;
+  const units = "(day|din\\b|week|hafte|hafta|month|mahin|mahee|mnth|year|saal|sal\\b|yr)";
+  // "6 months to 1 year": each side may carry its own unit; the upper end's unit wins.
+  const range = text.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(?:${units}[a-z]*)?\\s*(?:-|–|to|se)\\s*(\\d+(?:\\.\\d+)?)\\s*${units}?`));
   const single = text.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${units}`));
   const toMonths = (n: number, unit = "month") =>
-    /year|saal|sal|yr/.test(unit) ? n * 12 : /week|haft/.test(unit) ? Math.max(1, Math.round(n / 4)) : n;
-  if (range) return toMonths(Number(range[2]), range[3] ?? "month");
+    /year|saal|sal|yr/.test(unit)
+      ? n * 12
+      : /week|haft/.test(unit)
+        ? Math.max(1, Math.round(n / 4))
+        : /day|din/.test(unit)
+          ? Math.max(1, Math.ceil(n / 30))
+          : n;
+  if (range) return toMonths(Number(range[3]), range[4] ?? range[2] ?? "month");
   if (single) return toMonths(Number(single[1]), single[2]);
   if (/next year|agle saal/.test(text)) return 12;
   if (/this year|is saal|few months|kuch mahine/.test(text)) return 6;
@@ -295,7 +303,8 @@ export function parseTimeline(raw: string | number | null | undefined): number |
 export function parseFinancing(raw: string | null | undefined): Financing | undefined {
   const t = lower(raw);
   if (!t) return undefined;
-  if (/pre.?approv|sanction/.test(t)) return "pre_approved";
+  const negated = /\b(not|nahi|nahin|no)\s+(yet\s+)?(been\s+)?(pre.?approv|sanction)|(pre.?approv|sanction)\w*\s+(nahi|nahin|not)\b/.test(t);
+  if (/pre.?approv|sanction/.test(t) && !negated) return "pre_approved";
   if (/own.?fund|self.?fund|khud ke|savings|cash|no loan|loan nahi|full payment/.test(t)) return "own_funds";
   if (/check|eligib|apply|process|baat chal|bank se|progress/.test(t)) return "checking";
   return "unknown";
@@ -306,6 +315,9 @@ export function parseDecisionMaker(raw: string | null | undefined): DecisionMake
   if (!t) return undefined;
   if (/someone.?else|kisi aur|for (my )?(son|daughter|brother|parents|friend)|(bhai|beta|beti|papa|mummy|dost) ke liye/.test(t)) return "someone_else";
   if (/together|saath|dono|both|joint.?present/.test(t)) return "joint_present";
+  const others = /wife|husband|spouse|patni|pati|family|parents|ghar ?wale/;
+  // "main khud decide karunga": decide alone, even though "decide kar" usually means someone else decides too.
+  if (/khud|myself|alone|akela|\bself\b/.test(t) && !others.test(t)) return "self";
   if (/wife|husband|spouse|patni|pati|family|parents|ghar ?wale|decide kar|joint.?absent/.test(t)) return "joint_absent";
   if (/self|myself|\bmain\b|khud|alone|akela|\bme\b|\bi\b/.test(t)) return "self";
   return undefined;
@@ -332,9 +344,39 @@ export function parsePossession(raw: string | null | undefined): PossessionPref 
 export function parseCarpet(raw: string | number | null | undefined): number | undefined {
   if (raw === null || raw === undefined || raw === "") return undefined;
   if (typeof raw === "number") return raw > 0 ? raw : undefined;
-  const m = raw.replace(/,/g, "").match(/(\d{3,4})/);
+  const t = raw.replace(/,/g, "").toLowerCase();
+  // A number next to a sq ft unit first, so "₹80,00,000 budget, 950 sqft" is 950, not a slice of the budget.
+  const m = t.match(/(\d{3,5})\s*(?:sq|sft|square|carpet)/) ?? t.match(/(?<!\d)(\d{3,4})(?!\d)/);
   return m ? Number(m[1]) : undefined;
 }
+
+/** Rents where they live now: a buyer signal ("rents nearby" bonus), never a "wants to rent" disqualifier. */
+export const PAYS_RENT =
+  /rent se|kiray[ae] se|rents nearby|paying rent|rent de raha|rent bhar|\bon rent\b|(rent|kiray[ae]) (pe|par) reh|rented (flat|house|home|apartment|place)|\btenant\b/;
+
+/**
+ * STOP in any form ends all contact. "don't contact me" counts; "don't contact me on weekends" is a preference, not a STOP.
+ * Devanagari is matched as is: romanizeHindi only knows numbers and timeline words.
+ */
+const OPTOUT =
+  /^stop\b(?! (by|at|in|for|over)\b)|please stop|stop (messag|texting|sending|calling|contact)|unsubscribe|opt.?out|message (mat|na) (karo|bhejo)|\bmat bhejo\b|\bband karo\b|don'?t (message|contact|call|text|whatsapp)( me)?( again| anymore| please)*\s*([.!,]|$)|मत भेजो|मैसेज मत|बंद करो/;
+
+/** "not a broker", "no brokers please" (before) and "broker nahi hoon", "rent nahi chahiye" (after). A comma ends the reach. */
+const NEG_BEFORE = /(\bnot?\b|\bnahi\b|\bnahin\b|n't|\bnever\b|\bwithout\b)[\s\w-]{0,12}$/;
+const NEG_AFTER = /^[\s\w]{0,10}?\b(nahi|nahin|nhi)\b/;
+
+/** True when `re` matches somewhere in `t` without a negation next to it. */
+function said(re: RegExp, t: string): boolean {
+  for (const m of t.matchAll(new RegExp(re.source, "g"))) {
+    const before = t.slice(Math.max(0, m.index - 16), m.index);
+    const after = t.slice(m.index + m[0].length, m.index + m[0].length + 16);
+    if (!NEG_BEFORE.test(before) && !NEG_AFTER.test(after)) return true;
+  }
+  return false;
+}
+
+/** NRIs say "not in Pune": the rubric scores them (walkthrough counts as the visit), so that is not "other city". */
+const ABROAD = /\bnri\b|abroad|videsh|overseas|dubai|\busa?\b|\buk\b|canada|singapore|australia/;
 
 /**
  * Hard disqualifiers (rubric step 0), from anything the lead said. Checked before scoring.
@@ -343,14 +385,13 @@ export function parseCarpet(raw: string | number | null | undefined): number | u
 export function detectDisqualifier(text: string | null | undefined): Disqualifier | undefined {
   const t = lower(text);
   if (!t) return undefined;
-  if (/^stop$|unsubscribe|message mat (karo|bhejo)|don'?t (message|contact)|opt.?out/.test(t)) return "optout";
-  if (/broker|channel partner|\bcp\b|property (agent|dealer)|dealer hoon|agent hoon|real estate agent/.test(t)) return "broker";
-  if (/competitor/.test(t)) return "competitor";
-  const paysRent = /rent se|kiray[ae] se|rents nearby|paying rent|rent de raha|rent bhar/.test(t);
-  if (!paysRent && /\brent\b|kiray[ae] (pe|par)|\blease\b|pg chahiye|rental flat/.test(t)) return "rent";
-  if (/commercial|\bshop\b|office space|dukaan|showroom/.test(t)) return "commercial";
-  if (/vacancy|naukri|hiring|job (chahiye|dhoondh|looking)|looking for (a )?job/.test(t)) return "job_seeker";
-  if (/\bstudent\b|college project/.test(t)) return "student";
-  if (/other city|doosr[ae] (city|shehar)|not in pune/.test(t)) return "other_city";
+  if (OPTOUT.test(t)) return "optout";
+  if (said(/broker|channel partner|\bcp\b|property (agent|dealer)|dealer hoon|agent hoon|real estate agent/, t)) return "broker";
+  if (said(/competitor/, t)) return "competitor";
+  if (!PAYS_RENT.test(t) && said(/\brent\b|kiray[ae] (pe|par)|\blease\b|pg chahiye|rental flat/, t)) return "rent";
+  if (said(/commercial|\bshop\b|office space|dukaan|showroom/, t)) return "commercial";
+  if (said(/vacancy|naukri|hiring|job (chahiye|dhoondh|looking)|looking for (a )?job/, t)) return "job_seeker";
+  if (said(/\bstudent\b|college project/, t)) return "student";
+  if (!ABROAD.test(t) && /other city|doosr[ae] (city|shehar)|not in pune/.test(t)) return "other_city";
   return undefined;
 }

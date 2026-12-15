@@ -17,7 +17,9 @@ async function fresh() {
 }
 const hook = (b: object) => call("POST", "/hooks/kipps/qualification", { phone: PHONE, name: "Saksham", ...b }, { "x-chhaano-secret": env.HOOK_SECRET ?? "" });
 
-if (mode === "hot") {
+if (mode === "opener") {
+  await fresh();
+} else if (mode === "hot") {
   await fresh();
   console.log("qualification:", await hook({ budget: "85 lakh", bhk: "2 BHK", locality: "Wakad", timeline: "2 mahine", purpose: "self use", loan_status: "loan pre-approved", decision_maker: "khud", visit_slot: "Saturday 11am", answers: 6 }));
 } else if (mode === "warm") {

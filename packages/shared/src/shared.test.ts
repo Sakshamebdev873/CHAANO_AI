@@ -75,6 +75,16 @@ describe("parseBudgetInr", () => {
     ["dedh crore", 15_000_000],
     ["ढाई करोड़", 25_000_000],
     ["१.२ करोड़", 12_000_000],
+    // review fixes (15 Dec)
+    ["80 lakh, 3 BHK", 8_000_000],
+    ["around 80 lakh for 1200 sqft", 8_000_000],
+    ["budget 80 lakhs till dec 2025", 8_000_000],
+    ["1 crore 20 lakh", 12_000_000],
+    ["1 cr 20 lakh", 12_000_000],
+    ["80-90", 9_000_000],
+    ["90", 9_000_000],
+    ["1 karod", 10_000_000],
+    ["2 crs", 20_000_000],
   ])("%s -> %d", (raw, expected) => {
     expect(parseBudgetInr(raw)).toBe(expected);
   });
@@ -83,6 +93,10 @@ describe("parseBudgetInr", () => {
     expect(parseBudgetInr("flexible")).toBeUndefined();
     expect(parseBudgetInr("")).toBeUndefined();
     expect(parseBudgetInr(undefined)).toBeUndefined();
+  });
+
+  it("rejects absurd amounts (over 100 Cr)", () => {
+    expect(parseBudgetInr("999999999999999999999 cr")).toBeUndefined();
   });
 });
 
