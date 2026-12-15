@@ -10,6 +10,7 @@
     "dev:web": "pnpm --filter @chhaano/web dev",
     "simulate": "pnpm --filter @chhaano/api simulate",
     "seed": "pnpm --filter @chhaano/api seed",
+    "demo:reset": "pnpm --filter @chhaano/api demo:reset",
     "kipps:setup": "pnpm --filter @chhaano/api kipps:setup",
     "build": "pnpm -r build",
     "test": "pnpm -r test",

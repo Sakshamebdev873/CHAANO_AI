@@ -16,7 +16,8 @@
     "kipps:setup": "tsx src/scripts/kipps-setup.ts",
     "storage:check": "tsx src/scripts/storage-check.ts",
     "seed": "tsx src/scripts/seed.ts",
-    "simulate": "tsx src/scripts/simulate.ts"
+    "simulate": "tsx src/scripts/simulate.ts",
+    "demo:reset": "tsx src/scripts/demo-reset.ts"
   },
   "dependencies": {
     "@chhaano/shared": "workspace:*",
