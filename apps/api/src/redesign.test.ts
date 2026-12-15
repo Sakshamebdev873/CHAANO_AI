@@ -158,6 +158,19 @@ describe.skipIf(!run)("redesign api (db)", () => {
       expect(res.body.reps[0]).toMatchObject({ acked: 2, ackedToday: 1, medianAckMinutesToday: 4 });
     });
 
+    it("GET /api/reps counts today's calls even after thousands of older ones", { timeout: 60_000 }, async () => {
+      const rep = await prisma.rep.create({ data: { name: "Asha", phone: "+919800000101" } });
+      const lead = await prisma.lead.create({ data: { phone: "+919812340204" } });
+      const old = new Date(Date.now() - 3 * 86_400_000);
+      await prisma.escalation.createMany({
+        data: Array.from({ length: 2000 }, () => ({ leadId: lead.id, repId: rep.id, status: "ACKED" as const, createdAt: old, dueAt: old, ackedAt: old })),
+      });
+      const now = Date.now();
+      await prisma.escalation.create({ data: { leadId: lead.id, repId: rep.id, status: "ACKED", createdAt: new Date(now - 2 * 60_000), dueAt: new Date(now), ackedAt: new Date(now) } });
+      const res = await request(app).get("/api/reps").set(SERVER);
+      expect(res.body.reps[0]).toMatchObject({ acked: 2001, ackedToday: 1, medianAckMinutesToday: 2 });
+    });
+
     it("GET /api/reps gives null median when nobody called today", async () => {
       await prisma.rep.create({ data: { name: "Asha", phone: "+919800000101" } });
       const res = await request(app).get("/api/reps").set(SERVER);
