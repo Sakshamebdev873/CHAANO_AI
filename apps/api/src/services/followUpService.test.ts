@@ -47,6 +47,22 @@ describe("parseVisitSlot", () => {
 
   it("reads ISO with its own offset", () => {
     expect(mod.parseVisitSlot("2026-12-21T11:00:00+05:30", NOW)?.toISOString()).toBe("2026-12-21T05:30:00.000Z");
+    expect(mod.parseVisitSlot("2026-12-21T05:30:00Z", NOW)?.toISOString()).toBe("2026-12-21T05:30:00.000Z");
+  });
+
+  it.each([
+    ["2026-12-20 16:00", "2026-12-20T16:00:00"],
+    ["2026-12-20T16:00", "2026-12-20T16:00:00"],
+    ["2026-12-20T16:00:00", "2026-12-20T16:00:00"],
+    ["2026-12-20 4pm", "2026-12-20T16:00:00"],
+    ["2026-12-20 shaam 4 baje", "2026-12-20T16:00:00"],
+    ["2026-12-20", "2026-12-20T11:00:00"],
+  ])("ISO without an offset is IST, whatever the server zone: %j", (text, iso) => {
+    expect(mod.parseVisitSlot(text, NOW)?.toISOString()).toBe(ist(iso).toISOString());
+  });
+
+  it("ISO with a time that makes no sense → null", () => {
+    expect(mod.parseVisitSlot("2026-12-20 sometime", NOW)).toBeNull();
   });
 
   it.each(["kal shaam", "weekend", "", null, "31 Foo 11am", "21 Dec 25:00", "Saturday", "Sat 25:00"])("vague or bad %j → null", (text) => {

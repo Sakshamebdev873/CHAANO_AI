@@ -33,8 +33,19 @@ const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 export function parseVisitSlot(text: string | null | undefined, now = new Date()): Date | null {
   if (!text) return null;
   const t = text.trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(t)) {
-    const ms = Date.parse(t.includes("T") || t.length <= 10 ? t : t.replace(" ", "T"));
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(.*)$/.exec(t);
+  if (iso) {
+    // An explicit offset ("…T11:00:00+05:30", "…Z") is taken as given. Anything else is IST, never the
+    // server's own zone: "2026-12-20 16:00" from the calendar flow must not move 5.5 h on a UTC host.
+    const rest = iso[4]!.trim();
+    let ms: number;
+    if (/(Z|[+-]\d{2}:?\d{2})$/i.test(rest) && rest.startsWith("T")) {
+      ms = Date.parse(t);
+    } else {
+      const time = rest ? timeOf(rest.replace(/^T/i, "")) : { hour: 11, minute: 0 }; // no time: the demo's default visit hour
+      if (!time) return null;
+      ms = Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]), time.hour, time.minute) - IST_OFFSET_MIN * 60_000;
+    }
     return Number.isFinite(ms) && new Date(ms).getUTCFullYear() >= 2026 ? new Date(ms) : null;
   }
   const date = /\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})\b(?:\s+(\d{4}))?/i.exec(t);
