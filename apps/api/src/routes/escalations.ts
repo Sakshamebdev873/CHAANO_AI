@@ -77,14 +77,14 @@ escalationsRouter.post("/demo/no-reply/:leadId", requireServer, async (req, res)
     res.status(404).json({ error: "not_found" });
     return;
   }
-  // Same path as the worker's no-reply timer, run now: precall_notice, then the call.
+  // Same path as the worker's no-reply timer, run now: the call, then precall_notice if it started.
   const call = await startNoReplyCall(lead, "demo/no-reply");
   if (call.outcome === "not_callable") {
     res.status(409).json({ error: "not_callable", message: "Only consenting, non-junk, real leads get a call." });
   } else if (call.outcome === "not_configured") {
     res.status(503).json({ error: "voice_not_configured", message: "Set KIPPS_VOICEBOT_ID (and a Kipps calling number) first." });
   } else if (call.outcome === "failed") {
-    res.status(502).json({ error: "kipps_call_failed", message: call.error, status: call.status ?? null, precall: call.precall });
+    res.status(502).json({ error: "kipps_call_failed", message: call.error, status: call.status ?? null });
   } else {
     res.json({ ok: true, precall: call.precall });
   }

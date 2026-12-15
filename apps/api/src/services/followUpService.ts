@@ -190,7 +190,7 @@ export async function sendLeadOpener(lead: Lead, now = new Date()): Promise<Open
 
   const result = await sendBuyerTemplate(lead, "lead_opener");
   if (result.outcome !== "sent") await prisma.lead.updateMany({ where: { id: lead.id, stage: "CONTACTED" }, data: { stage: "NEW" } });
-  // No reply by then → precall_notice + voice call (the worker checks for a reply first).
+  // No reply by then → voice call, then precall_notice if the call started (the worker checks for a reply first).
   else await plan(lead, "no_reply_call", now);
   return result.outcome;
 }
@@ -198,8 +198,10 @@ export async function sendLeadOpener(lead: Lead, now = new Date()): Promise<Open
 export type CallOutcome = "started" | "failed" | "not_configured" | "not_callable";
 
 /**
- * The buyer never answered: tell them a call is coming (precall_notice), then call with the Kipps voicebot.
- * The pre-call message failing never blocks the call. Every outcome lands on the timeline.
+ * The buyer never answered: call with the Kipps voicebot, and once Kipps has accepted the call send the
+ * heads-up (precall_notice), so it lands while the phone rings. A call that never starts sends no notice:
+ * the buyer is never told "we're calling you" for nothing. The notice failing never undoes the call.
+ * Every outcome lands on the timeline.
  */
 export async function startNoReplyCall(lead: Lead, via: string): Promise<{ outcome: CallOutcome; precall?: SendOutcome; error?: string; status?: number | null }> {
   if (!lead.consentAt || lead.stage === "OPTOUT" || lead.stage === "JUNK" || lead.isSimulated) return { outcome: "not_callable" };
@@ -207,10 +209,10 @@ export async function startNoReplyCall(lead: Lead, via: string): Promise<{ outco
     await prisma.event.create({ data: { leadId: lead.id, type: "call.logged", payload: { via, reason: "voicebot_not_configured" } } });
     return { outcome: "not_configured" };
   }
-  const precall = (await sendBuyerTemplate(lead, "precall_notice")).outcome;
   try {
     const call = await kipps.phoneCall(lead.phone);
     await prisma.event.create({ data: { leadId: lead.id, type: "call.started", payload: { via, response: (call ?? null) as never } } });
+    const precall = (await sendBuyerTemplate(lead, "precall_notice")).outcome;
     return { outcome: "started", precall };
   } catch (err) {
     // Kipps says why in the body (e.g. no calling number on the account): keep it for the timeline.
@@ -220,7 +222,7 @@ export async function startNoReplyCall(lead: Lead, via: string): Promise<{ outco
         : { message: String(err), status: null };
     logger.error({ leadId: lead.id, ...detail }, "voice call failed");
     await prisma.event.create({ data: { leadId: lead.id, type: "call.failed", payload: { via, ...detail } } });
-    return { outcome: "failed", precall, error: detail.message, status: detail.status };
+    return { outcome: "failed", error: detail.message, status: detail.status };
   }
 }
 
