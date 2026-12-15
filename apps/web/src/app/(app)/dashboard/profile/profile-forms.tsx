@@ -6,7 +6,7 @@ import { changePassword, updateName } from "./actions";
 import { initialFormState } from "./form-state";
 
 const field = "dash-input w-full";
-const label = "block text-sm text-soft";
+const label = "block text-[12.5px] text-soft";
 
 export function NameForm({ name }: { name: string }) {
   const [state, action, pending] = useActionState(updateName, initialFormState);
@@ -21,7 +21,7 @@ export function NameForm({ name }: { name: string }) {
         <input name="name" defaultValue={name} required maxLength={80} autoComplete="name" className={field} aria-invalid={state.error ? true : undefined} />
       </label>
       {state.error ? (
-        <p role="alert" className="text-sm text-stop">
+        <p role="alert" className="dash-err text-[13px]">
           {state.error}
         </p>
       ) : null}
@@ -60,14 +60,14 @@ export function PasswordForm() {
           <input name="confirmPassword" type="password" required minLength={8} maxLength={128} autoComplete="new-password" className={field} />
         </label>
       </div>
-      <p className="text-sm text-soft">At least 8 characters.</p>
+      <p className="dash-note">At least 8 characters.</p>
       {state.error ? (
-        <p role="alert" className="text-sm text-stop">
+        <p role="alert" className="dash-err text-[13px]">
           {state.error}
         </p>
       ) : null}
       <div>
-        <button type="submit" disabled={pending} className="dash-btn">
+        <button type="submit" disabled={pending} className="dash-btn dash-btn-pri">
           {pending ? "Changing…" : "Change password"}
         </button>
       </div>
