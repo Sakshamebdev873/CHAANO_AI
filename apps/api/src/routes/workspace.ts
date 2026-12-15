@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { env } from "../env.js";
+import { istDayStart } from "../lib/ist.js";
 import { kipps } from "../lib/kipps.js";
 import { prisma } from "../lib/prisma.js";
 import { storage } from "../lib/storage.js";
@@ -17,13 +18,15 @@ workspaceRouter.get("/api/reps", requireServer, async (_req, res) => {
     prisma.escalation.findMany({ where: { status: "ACKED", ackedAt: { not: null } }, select: { repId: true, createdAt: true, ackedAt: true }, take: 2000 }),
   ]);
   const count = (repId: string, status: string) => counts.find((c) => c.repId === repId && c.status === status)?._count._all ?? 0;
+  const todayStart = istDayStart(new Date()).getTime();
+  const median = (xs: number[]) => (xs.length ? Math.round(xs[Math.floor(xs.length / 2)] as number) : null);
 
   res.json({
     reps: reps.map((r) => {
-      const minutes = acked
-        .filter((e) => e.repId === r.id)
-        .map((e) => ((e.ackedAt as Date).getTime() - e.createdAt.getTime()) / 60_000)
-        .sort((a, b) => a - b);
+      const mine = acked.filter((e) => e.repId === r.id);
+      const ackMinutes = (rows: typeof mine) => rows.map((e) => ((e.ackedAt as Date).getTime() - e.createdAt.getTime()) / 60_000).sort((a, b) => a - b);
+      const minutes = ackMinutes(mine);
+      const today = ackMinutes(mine.filter((e) => (e.ackedAt as Date).getTime() >= todayStart));
       return {
         id: r.id,
         name: r.name,
@@ -32,7 +35,9 @@ workspaceRouter.get("/api/reps", requireServer, async (_req, res) => {
         pending: count(r.id, "PENDING"),
         acked: count(r.id, "ACKED"),
         missed: count(r.id, "ESCALATED"),
-        medianAckMinutes: minutes.length ? Math.round(minutes[Math.floor(minutes.length / 2)] as number) : null,
+        medianAckMinutes: median(minutes),
+        ackedToday: today.length,
+        medianAckMinutesToday: median(today),
       };
     }),
   });

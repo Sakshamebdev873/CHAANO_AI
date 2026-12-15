@@ -4,6 +4,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
 import { drain } from "./lib/background.js";
 import { prisma } from "./lib/prisma.js";
+import { ackToken } from "./services/escalationService.js";
 import { forgetEscalationMinutes } from "./services/workspaceSettings.js";
 
 const run = process.env.DB_TESTS === "1";
@@ -134,6 +135,43 @@ describe.skipIf(!run)("redesign api (db)", () => {
       expect(Math.abs(windowMinutes(after) - want)).toBeLessThan(5 / 60);
       const reread = await prisma.escalation.findUniqueOrThrow({ where: { id: before.id } });
       expect(reread.dueAt.getTime()).toBe(before.dueAt.getTime());
+    });
+  });
+
+  describe("reps today and the ack page", () => {
+    beforeEach(async () => {
+      await prisma.rep.deleteMany();
+    });
+
+    it("GET /api/reps counts calls since IST midnight separately", async () => {
+      const rep = await prisma.rep.create({ data: { name: "Asha", phone: "+919800000101" } });
+      const a = await prisma.lead.create({ data: { phone: "+919812340201" } });
+      const b = await prisma.lead.create({ data: { phone: "+919812340202" } });
+      const now = Date.now();
+      const day = 86_400_000;
+      await prisma.escalation.create({ data: { leadId: a.id, repId: rep.id, status: "ACKED", createdAt: new Date(now - 4 * 60_000), dueAt: new Date(now + 60_000), ackedAt: new Date(now) } });
+      await prisma.escalation.create({
+        data: { leadId: b.id, repId: rep.id, status: "ACKED", createdAt: new Date(now - day - 10 * 60_000), dueAt: new Date(now - day), ackedAt: new Date(now - day) },
+      });
+      const res = await request(app).get("/api/reps").set(SERVER);
+      expect(res.status).toBe(200);
+      expect(res.body.reps[0]).toMatchObject({ acked: 2, ackedToday: 1, medianAckMinutesToday: 4 });
+    });
+
+    it("GET /api/reps gives null median when nobody called today", async () => {
+      await prisma.rep.create({ data: { name: "Asha", phone: "+919800000101" } });
+      const res = await request(app).get("/api/reps").set(SERVER);
+      expect(res.body.reps[0]).toMatchObject({ ackedToday: 0, medianAckMinutesToday: null });
+    });
+
+    it("GET /api/ack/:token includes what the rep needs before the call", async () => {
+      const rep = await prisma.rep.create({ data: { name: "Asha", phone: "+919800000101" } });
+      const lead = await prisma.lead.create({ data: { phone: "+919812340203", firstName: "Rahul", bhk: "3BHK", location: "Wakad", budget: "90 lakh", timelineMonths: 2 } });
+      const esc = await prisma.escalation.create({ data: { leadId: lead.id, repId: rep.id, dueAt: new Date(Date.now() + 15 * 60_000) } });
+      const res = await request(app).get(`/api/ack/${ackToken(esc.id)}`).set(SERVER);
+      expect(res.status).toBe(200);
+      expect(res.body.lead).toMatchObject({ firstName: "Rahul", bhk: "3BHK", location: "Wakad", budget: "90 lakh", timelineMonths: 2 });
+      expect(res.body.createdAt).toBe(esc.createdAt.toISOString());
     });
   });
 });

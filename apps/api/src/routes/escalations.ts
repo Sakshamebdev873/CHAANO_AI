@@ -33,14 +33,14 @@ escalationsRouter.get("/api/ack/:token", ackLimiter, requireServer, async (req, 
   const esc = id
     ? await prisma.escalation.findUnique({
         where: { id },
-        include: { rep: { select: { name: true } }, lead: { select: { firstName: true, phone: true, whyHot: true, visitSlotText: true } } },
+        include: { rep: { select: { name: true } }, lead: { select: { firstName: true, phone: true, whyHot: true, visitSlotText: true, bhk: true, location: true, budget: true, timelineMonths: true } } },
       })
     : null;
   if (!esc) {
     res.status(404).json({ error: "not_found" });
     return;
   }
-  res.json({ status: esc.status, dueAt: esc.dueAt, ackedAt: esc.ackedAt, rep: esc.rep.name, lead: esc.lead });
+  res.json({ status: esc.status, createdAt: esc.createdAt, dueAt: esc.dueAt, ackedAt: esc.ackedAt, rep: esc.rep.name, lead: esc.lead });
 });
 
 /** The dashboard's "Mark as called": same close as the rep's own ack, by escalation id. */
