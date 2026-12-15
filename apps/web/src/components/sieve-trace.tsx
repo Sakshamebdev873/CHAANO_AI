@@ -60,7 +60,7 @@ export function SieveTrace({ result }: { result: LeadSaved | null }) {
 
   return (
     <div aria-live="polite">
-      <h2 className="text-sm font-medium text-soft">{result ? "What happened to this lead" : "What every lead goes through"}</h2>
+      <h2 className="text-[14px] font-semibold">{result ? "What happened to this lead" : "Checks we run"}</h2>
       <ol key={result?.leadId ?? "idle"} className="relative mt-5">
         <span aria-hidden className="absolute top-2 bottom-2 left-[6px] w-px bg-line" />
         {steps.map((step, i) => (
