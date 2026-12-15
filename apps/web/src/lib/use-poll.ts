@@ -53,3 +53,18 @@ export function ago(iso: string, now = Date.now()): string {
   if (min < 60 * 24) return `${Math.round(min / 60)} hr ago`;
   return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" }).format(new Date(iso));
 }
+
+/**
+ * The current time, re-read every `everyMs`, so timer bars move between polls.
+ * Null until mounted: reading the clock during the prerender would freeze it into the static shell.
+ */
+export function useNow(everyMs = 15_000): number | null {
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    tick();
+    const id = setInterval(tick, everyMs);
+    return () => clearInterval(id);
+  }, [everyMs]);
+  return now;
+}
