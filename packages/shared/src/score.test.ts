@@ -163,6 +163,14 @@ describe("personas (Phase 4 exit + edge cases)", () => {
     expect(detectDisqualifier("please don't message me")).toBe("optout");
   });
 
+  it("replies 5 hours later: engagement drops to 4, but a booked visit is still HOT", () => {
+    const late = qualify({ reply_minutes: 300, answers: 4, timeline: "2 mahine", budget: "90 lakh", visit_slot: "Sun 4pm" });
+    expect(late.signals.find((s) => s.key === "engagement")).toMatchObject({ points: 4, why: "replied the same day" });
+    expect(late.tier).toBe("HOT");
+    const nextDay = qualify({ reply_minutes: 26 * 60, answers: 2 });
+    expect(nextDay.signals.find((s) => s.key === "engagement")?.points).toBe(1);
+  });
+
   it("LLM filler values count as missing", () => {
     const q = qualificationPayloadSchema.parse({ phone: "9812345678", budget: "null", bhk: "N/A", timeline: "" });
     expect(q.budget).toBeUndefined();
