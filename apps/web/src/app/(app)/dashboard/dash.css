@@ -449,6 +449,8 @@ body:has(.dash) > header {
 
 /* Dense table */
 .dash-scroll {
+  /* positioned, so sr-only labels inside a wide table are clipped with it instead of widening the page */
+  position: relative;
   overflow-x: auto;
 }
 .dash-tb {
@@ -724,16 +726,6 @@ body:has(.dash) > header {
   background: rgba(255, 255, 255, 0.1);
   color: var(--color-ink);
 }
-.dash-dot {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.3);
-}
-.dash-dot.on {
-  background: var(--live);
-}
 .dash-quote {
   margin: 0;
   padding-left: 12px;
@@ -757,22 +749,6 @@ body:has(.dash) > header {
     opacity: 1;
     transform: none;
   }
-}
-
-/* Kept for the New lead form until its restyle (Task 8). */
-.dash-kicker {
-  margin: 0;
-  font: 11px/1 var(--font-auth-mono), ui-monospace, monospace;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--color-faint);
-}
-.dash-lede {
-  margin: 8px 0 0;
-  max-width: 64ch;
-  font-size: 14px;
-  line-height: 1.6;
-  color: var(--color-soft);
 }
 
 @media (max-width: 900px) {

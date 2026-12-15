@@ -120,29 +120,31 @@ export function CallQueue() {
           ) : reps.data.reps.length === 0 ? (
             <p className="dash-empty">No reps yet. Add them on the API with pnpm seed.</p>
           ) : (
-            <table className="dash-tb">
-              <thead>
-                <tr>
-                  <th>Rep</th>
-                  <th className="r">Called today</th>
-                  <th className="r">Median time</th>
-                  <th className="r">Waiting</th>
-                </tr>
-              </thead>
-              <tbody>
-                {reps.data.reps.map((r) => (
-                  <tr key={r.id}>
-                    <td className="nw">
-                      {r.name}
-                      {r.isBackup ? <span className="soft"> · backup</span> : null}
-                    </td>
-                    <td className="r">{nf.format(r.ackedToday)}</td>
-                    <td className="r">{r.medianAckMinutesToday != null ? `${r.medianAckMinutesToday} min` : "–"}</td>
-                    <td className="r">{nf.format(r.pending)}</td>
+            <div className="dash-scroll">
+              <table className="dash-tb">
+                <thead>
+                  <tr>
+                    <th>Rep</th>
+                    <th className="r">Called today</th>
+                    <th className="r">Median time</th>
+                    <th className="r">Waiting</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {reps.data.reps.map((r) => (
+                    <tr key={r.id}>
+                      <td className="nw">
+                        {r.name}
+                        {r.isBackup ? <span className="soft"> · backup</span> : null}
+                      </td>
+                      <td className="r">{nf.format(r.ackedToday)}</td>
+                      <td className="r">{r.medianAckMinutesToday != null ? `${r.medianAckMinutesToday} min` : "–"}</td>
+                      <td className="r">{nf.format(r.pending)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </section>
       </div>
