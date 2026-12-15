@@ -38,15 +38,8 @@ export async function serverPost(path: string, body: unknown, method: "POST" | "
 export async function proxyGet(request: Request, path: string, allow: readonly string[]): Promise<Response> {
   if (!(await getSessionUser())) return Response.json({ error: "unauthorized" }, { status: 401 });
 
-  const incoming = new URL(request.url).searchParams;
-  const params = new URLSearchParams();
-  for (const key of allow) {
-    const v = incoming.get(key);
-    if (v) params.set(key, v);
-  }
-  const qs = params.toString();
   try {
-    const res = await fetch(`${SERVER_API_URL}${path}${qs ? `?${qs}` : ""}`, { headers: serverHeaders(), cache: "no-store" });
+    const res = await fetch(`${SERVER_API_URL}${path}${passQuery(request, allow)}`, { headers: serverHeaders(), cache: "no-store" });
     return new Response(await res.text(), { status: res.status, headers: { "Content-Type": res.headers.get("content-type") ?? "application/json" } });
   } catch {
     return Response.json({ error: "api_unreachable" }, { status: 502 });
@@ -65,6 +58,32 @@ export async function proxyPost(request: Request, path: string): Promise<Respons
       cache: "no-store",
     });
     return new Response(await res.text(), { status: res.status, headers: { "Content-Type": res.headers.get("content-type") ?? "application/json" } });
+  } catch {
+    return Response.json({ error: "api_unreachable" }, { status: 502 });
+  }
+}
+
+/** Pass the allowed query keys from the incoming request on to Express. */
+function passQuery(request: Request, allow: readonly string[]): string {
+  const incoming = new URL(request.url).searchParams;
+  const params = new URLSearchParams();
+  for (const key of allow) {
+    const v = incoming.get(key);
+    if (v) params.set(key, v);
+  }
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
+}
+
+/** Same-origin download proxy: streams the API's body through with its Content-Type and Content-Disposition. */
+export async function proxyStream(request: Request, path: string, allow: readonly string[] = []): Promise<Response> {
+  if (!(await getSessionUser())) return Response.json({ error: "unauthorized" }, { status: 401 });
+  try {
+    const res = await fetch(`${SERVER_API_URL}${path}${passQuery(request, allow)}`, { headers: serverHeaders(), cache: "no-store" });
+    const headers = new Headers({ "Content-Type": res.headers.get("content-type") ?? "application/octet-stream" });
+    const disposition = res.headers.get("content-disposition");
+    if (disposition) headers.set("Content-Disposition", disposition);
+    return new Response(res.body, { status: res.status, headers });
   } catch {
     return Response.json({ error: "api_unreachable" }, { status: 502 });
   }

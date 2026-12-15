@@ -54,6 +54,13 @@ export interface LeadRow {
   createdAt: string;
 }
 
+/** One page of GET /api/leads; `total` counts every match for the same filters. */
+export interface LeadsPage {
+  leads: LeadRow[];
+  nextCursor: string | null;
+  total: number;
+}
+
 export type Scope = "all" | "real" | "simulated";
 
 export interface FunnelStats {
@@ -90,10 +97,15 @@ export interface RepRow {
   acked: number;
   missed: number;
   medianAckMinutes: number | null;
+  /** Calls since midnight IST. */
+  ackedToday: number;
+  medianAckMinutesToday: number | null;
 }
 
 export interface WorkspaceInfo {
+  /** Backup window: the stored value, else the API's env default. */
   escalationMinutes: number;
+  escalationMinutesSource: "stored" | "env";
   connections: { kipps: boolean; whatsappAgent: boolean; voice: boolean; storage: boolean };
 }
 
