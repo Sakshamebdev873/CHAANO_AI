@@ -9,3 +9,6 @@ coverage/
 apps/api/src/generated/
 .vercel/
 .gstack/
+
+# Local one-off scripts (may hold personal test data)
+apps/api/src/scripts/_*.ts
