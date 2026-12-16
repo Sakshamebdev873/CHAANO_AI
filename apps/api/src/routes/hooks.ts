@@ -2,7 +2,7 @@ import { normalizePhone, qualificationPayloadSchema } from "@chhaano/shared";
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
-import { afterPrevious, chain, track } from "../lib/background.js";
+import { serialize, track } from "../lib/background.js";
 import { prisma } from "../lib/prisma.js";
 import { requireHookSecret } from "../middleware/auth.js";
 import { ackByPhones, handOffToHuman, handoffReason } from "../services/escalationService.js";
@@ -98,16 +98,14 @@ hooksRouter.post("/hooks/kipps/handoff", async (req, res) => {
   const reason = handoffReason(parsed.data.reason);
   const note = parsed.data.note || (parsed.data.reason && parsed.data.reason !== reason ? parsed.data.reason : undefined);
   const e164 = phone.e164;
-  await afterPrevious(e164);
-  const work = (async () => {
+  const work = serialize(e164, async () => {
     const { lead } = await findOrCreateLead(e164, {}, "handoff");
     // The worker may have picked this handoff up from Riya's line already.
     if (await recentHandoff(lead.id)) return;
     await handOffToHuman(lead.id, reason, note);
     // Tag the Kipps contact ourselves: the agent's own tag_human_handoff call is not reliable.
     refreshKippsContact(lead.id, ["human-handoff"]);
-  })();
-  chain(e164, work);
+  });
   track(work, "handoff");
   res.json({ ok: true, reason, next: "tell the buyer a property expert will reply in this chat soon, then stop replying" });
 });

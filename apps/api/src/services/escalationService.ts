@@ -79,6 +79,23 @@ async function sendCard(esc: Escalation & { rep: Rep; lead: Lead }, whyOverride?
   }
 }
 
+/** True for the unique-index error: here, the lead already has a PENDING escalation. */
+const isUniqueViolation = (err: unknown) =>
+  typeof err === "object" && err !== null && (err as { code?: unknown }).code === "P2002";
+
+/** Create an escalation, or null when the lead already has a PENDING one (one per lead, enforced by the DB). */
+async function createOnce(args: {
+  data: { leadId: string; repId: string; dueAt: Date };
+  include: { rep: true; lead: true };
+}): Promise<(Escalation & { rep: Rep; lead: Lead }) | null> {
+  try {
+    return await prisma.escalation.create(args);
+  } catch (err) {
+    if (isUniqueViolation(err)) return null;
+    throw err;
+  }
+}
+
 /**
  * Open an escalation for a HOT lead, once. A lead that already has an open (PENDING) or ACKED one
  * keeps it, so a second qualification save does not send a second card.
@@ -92,10 +109,10 @@ export async function openEscalation(leadId: string, opts: { why?: string } = {}
     await prisma.event.create({ data: { leadId, type: "escalation.no_rep", payload: { hint: "run `pnpm --filter @chhaano/api seed` with REP_PHONE set" } } });
     return null;
   }
-  const esc = await prisma.escalation.create({
-    data: { leadId, repId: rep.id, dueAt: new Date(Date.now() + (await windowMs())) },
-    include: { rep: true, lead: true },
-  });
+  const dueAt = new Date(Date.now() + (await windowMs()));
+  const esc = await createOnce({ data: { leadId, repId: rep.id, dueAt }, include: { rep: true, lead: true } });
+  // Another save or handoff opened one between our check and our insert: theirs sends the card.
+  if (!esc) return prisma.escalation.findFirst({ where: { leadId, status: { in: ["PENDING", "ACKED"] } } });
   await prisma.event.create({ data: { leadId, type: "escalation.opened", payload: { escalationId: esc.id, rep: rep.name, dueAt: esc.dueAt.toISOString() } } });
   await sendCard(esc, opts.why);
   return esc;
@@ -219,10 +236,12 @@ export async function escalateDue(now = new Date()): Promise<number> {
 
     const backup = esc.rep.isBackup ? null : await pickRep(true);
     if (!backup || backup.id === esc.repId) continue;
-    const next = await prisma.escalation.create({
+    const next = await createOnce({
       data: { leadId: esc.leadId, repId: backup.id, dueAt: new Date(now.getTime() + (await windowMs())) },
       include: { rep: true, lead: true },
     });
+    // A new save or handoff already opened a fresh escalation for this lead; its rep has the card.
+    if (!next) continue;
     await prisma.event.create({ data: { leadId: esc.leadId, type: "escalation.backup", payload: { escalationId: next.id, rep: backup.name } } });
     await sendCard(next);
   }

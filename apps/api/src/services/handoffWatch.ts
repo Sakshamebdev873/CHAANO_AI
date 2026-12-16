@@ -1,6 +1,6 @@
 import { normalizePhone } from "@chhaano/shared";
 import { env } from "../env.js";
-import { afterPrevious, chain } from "../lib/background.js";
+import { serialize } from "../lib/background.js";
 import { isHandoffLine, kipps, type KippsChat } from "../lib/kipps.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
@@ -64,16 +64,14 @@ export async function detectHandoffs(now = new Date(), loadChats?: () => Promise
     const phone = normalizePhone(h.phone);
     if (!phone.ok) continue;
     const e164 = phone.e164;
-    await afterPrevious(e164);
-    const work = (async () => {
+    const work = serialize(e164, async () => {
       const existing = await prisma.lead.findUnique({ where: { phone: e164 } });
       if (existing && (await recentHandoff(existing.id, h.at))) return false;
       const lead = existing ?? (await findOrCreateLead(e164, {}, "handoff_line")).lead;
       await handOffToHuman(lead.id, handoffReason(h.note), h.note, "agent_line");
       refreshKippsContact(lead.id, ["human-handoff"]);
       return true;
-    })();
-    chain(e164, work);
+    });
     try {
       if (await work) {
         handed += 1;

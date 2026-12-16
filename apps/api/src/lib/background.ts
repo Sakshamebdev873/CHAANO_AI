@@ -17,17 +17,48 @@ export async function drain(): Promise<void> {
   while (pending.size > 0) await Promise.allSettled([...pending]);
 }
 
-/** One chain per key (a lead's phone): the next save for a lead starts only after the last one is written. */
-const chains = new Map<string, Promise<unknown>>();
+/**
+ * One queue per key (a lead's phone): the next save for a lead starts only after the last one is written.
+ * The place in the queue is taken synchronously, before any await, so two requests that arrive together
+ * can never both find the queue empty.
+ */
+const chains = new Map<string, Promise<void>>();
 
-export function afterPrevious(key: string): Promise<unknown> {
-  return chains.get(key) ?? Promise.resolve();
+export interface Reservation {
+  /** Resolves when every earlier holder of this key has released. */
+  turn: Promise<void>;
+  /** Hand the key on once `work` settles (at once without it). Only the first call counts. */
+  release: (work?: Promise<unknown>) => void;
 }
 
-export function chain(key: string, work: Promise<unknown>): void {
-  const settled = work.catch(() => undefined);
-  chains.set(key, settled);
-  void settled.then(() => {
-    if (chains.get(key) === settled) chains.delete(key);
+export function reserve(key: string): Reservation {
+  const previous = chains.get(key) ?? Promise.resolve();
+  let done!: () => void;
+  const mine = new Promise<void>((resolve) => {
+    done = resolve;
   });
+  const tail = previous.then(() => mine);
+  chains.set(key, tail);
+  void tail.then(() => {
+    if (chains.get(key) === tail) chains.delete(key);
+  });
+  let released = false;
+  return {
+    turn: previous,
+    release(work) {
+      if (released) return;
+      released = true;
+      if (work) void work.then(done, done);
+      else done();
+    },
+  };
+}
+
+/** Run `work` alone for this key; the key is held until it settles. */
+export async function serialize<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const slot = reserve(key);
+  await slot.turn;
+  const run = work();
+  slot.release(run);
+  return run;
 }

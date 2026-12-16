@@ -92,6 +92,52 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
     expect(await prisma.escalation.count()).toBe(1);
   });
 
+  it("two saves arriving at the same moment: one escalation, one rep card", async () => {
+    const [a, b] = await Promise.all([
+      request(app).post("/hooks/kipps/qualification").set(HOOK).send(HOT),
+      request(app).post("/hooks/kipps/qualification").set(HOOK).send({ ...HOT, notes: "jaldi call karo" }),
+    ]);
+    await drain();
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(await prisma.lead.count({ where: { phone: "+919812340001" } })).toBe(1);
+    expect(await prisma.escalation.count()).toBe(1);
+    expect(await prisma.event.count({ where: { type: "card.logged" } })).toBe(1);
+  });
+
+  it("the database allows one PENDING escalation per lead; openEscalation keeps the first", async () => {
+    await save(HOT);
+    const first = await prisma.escalation.findFirstOrThrow();
+    await expect(
+      prisma.escalation.create({ data: { leadId: first.leadId, repId: first.repId, dueAt: new Date() } }),
+    ).rejects.toMatchObject({ code: "P2002" });
+    const { openEscalation } = await import("./services/escalationService.js");
+    expect((await openEscalation(first.leadId))?.id).toBe(first.id);
+    expect(await prisma.escalation.count()).toBe(1);
+  });
+
+  it("a later save that scores lower never moves a HOT lead back to WARM or starts nurture", async () => {
+    // A lead the rep already has, with no visit booked (HOT from an earlier save or a handoff).
+    const { visit_slot: _slot, ...noVisit } = HOT;
+    await save(noVisit);
+    await prisma.lead.update({ where: { phone: "+919812340001" }, data: { stage: "HOT_HANDED_OFF", tier: "HOT", leadScore: 80 } });
+    const { openEscalation } = await import("./services/escalationService.js");
+    const lead0 = await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340001" } });
+    await openEscalation(lead0.id);
+    await prisma.followUp.deleteMany(); // the setup save scored WARM and planned one; only the later save counts here
+
+    const later = await save({ phone: HOT.phone, timeline: "2 saal baad", notes: "abhi sirf dekh raha hoon" });
+    expect(later.body).toMatchObject({ tier: "HOT", score: 80, stage: "HOT_HANDED_OFF" });
+
+    const lead = await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340001" }, include: { followUps: true, events: true } });
+    expect(lead).toMatchObject({ stage: "HOT_HANDED_OFF", tier: "HOT", leadScore: 80 });
+    expect(lead.followUps.filter((f) => f.kind === "warm_nurture")).toEqual([]);
+    // The save itself scored lower (that's what was kept from moving the lead), and it's on the timeline.
+    const saves = lead.events.filter((e) => e.type === "qual.saved").map((e) => e.payload as { tier: string; keptStage: boolean });
+    expect(saves.at(-1)).toMatchObject({ keptStage: true });
+    expect(saves.at(-1)?.tier).not.toBe("HOT");
+    expect(await prisma.escalation.count({ where: { status: "PENDING" } })).toBe(1);
+  });
+
   it("booked visit: confirmation goes out (logged here), reminder planned before the visit", async () => {
     await save(HOT);
     const lead = await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340001" }, include: { followUps: true, events: true } });

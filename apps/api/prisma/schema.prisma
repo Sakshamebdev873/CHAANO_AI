@@ -124,6 +124,7 @@ model Escalation {
   createdAt DateTime  @default(now())
 
   @@index([status, dueAt])
+  // Also: a partial unique index, one PENDING escalation per lead (migration 20261216120000).
 }
 
 /// Audit trail, and the source of the dashboard's "agent trace" view.

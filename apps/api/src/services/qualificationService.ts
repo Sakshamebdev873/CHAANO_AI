@@ -9,7 +9,7 @@ import {
   whyHot,
 } from "@chhaano/shared";
 import type { Lead, Prisma, Stage } from "../generated/prisma/client.js";
-import { afterPrevious, chain } from "../lib/background.js";
+import { reserve } from "../lib/background.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { openEscalation } from "./escalationService.js";
@@ -42,7 +42,32 @@ export function kippsTier(status: string | null | undefined): Tier | null {
   }
 }
 
-/** Where a tier puts the lead. OPTOUT is final: nothing brings an opted-out lead back. */
+/** How far along a lead is. A save never moves a lead down this ladder; only JUNK and OPTOUT leave it. */
+const PROGRESS: Partial<Record<Stage, number>> = {
+  NEW: 0,
+  CONTACTED: 1,
+  QUALIFYING: 1,
+  COLD: 2,
+  WARM: 3,
+  HOT_HANDED_OFF: 4,
+  VISIT_BOOKED: 5,
+};
+
+/**
+ * Where a save puts the lead, and whether its tier/score change with it. OPTOUT is final. A later save that
+ * scores lower (often a partial one, "payment plan bhejo") never moves a lead backwards: a HOT lead whose
+ * rep has the card must not drop to WARM and start getting nurture templates. Only JUNK and OPTOUT do.
+ */
+export function settleStage(current: Stage, computed: Stage): { stage: Stage; kept: boolean } {
+  if (current === "OPTOUT" || computed === "OPTOUT") return { stage: "OPTOUT", kept: false };
+  if (computed === "JUNK") return { stage: "JUNK", kept: false };
+  const was = PROGRESS[current];
+  const now = PROGRESS[computed];
+  if (was !== undefined && now !== undefined && now < was) return { stage: current, kept: true };
+  return { stage: computed, kept: false };
+}
+
+/** Where a tier puts the lead, before the no-going-back rule. */
 function nextStage(lead: Lead, result: ScoreResult, hasVisit: boolean, optout: boolean): Stage {
   if (lead.stage === "OPTOUT" || optout) return "OPTOUT";
   switch (result.tier) {
@@ -101,8 +126,24 @@ export async function saveQualification(
   const phone = normalizePhone(q.phone);
   if (!phone.ok) return { error: "invalid_phone" };
 
-  await afterPrevious(phone.e164);
-  const { lead, created } = await findOrCreateLead(phone.e164, q);
+  // Take this phone's place in the queue before the first await, so a second save that arrives at the
+  // same moment waits for this one to be written instead of reading the same old lead.
+  const slot = reserve(phone.e164);
+  try {
+    await slot.turn;
+    return await scoreAndPersist(q, raw, phone.e164, slot.release);
+  } finally {
+    slot.release(); // no-op once the write has been handed over
+  }
+}
+
+async function scoreAndPersist(
+  q: QualificationPayload,
+  raw: unknown,
+  e164: string,
+  release: (work: Promise<unknown>) => void,
+): Promise<{ result: SaveResult; persisted: Promise<void> }> {
+  const { lead, created } = await findOrCreateLead(e164, q);
 
   // A slot booked in an earlier save still counts: a later save without it must not drop the visit.
   const visitText = q.visit_slot ?? lead.visitSlotText ?? undefined;
@@ -121,15 +162,13 @@ export async function saveQualification(
   const result = scoreLead(signals);
   const why = result.tier === "JUNK" ? result.reasons.join("; ") : whyHot(result);
   const optout = signals.disqualifier === "optout";
-  const stage = nextStage(lead, result, Boolean(visitText), optout);
+  const { stage, kept } = settleStage(lead.stage, nextStage(lead, result, Boolean(visitText), optout));
   const theirs = kippsTier(q.lead_status);
   const timeline = parseTimeline(q.timeline);
 
   const update: Prisma.LeadUpdateInput = {
-    tier: stage === "OPTOUT" ? "JUNK" : result.tier,
-    leadScore: result.score,
-    stage,
-    whyHot: why,
+    // Kept at a later stage: the tier, score and reason that put it there stay too.
+    ...(kept ? {} : { tier: stage === "OPTOUT" ? "JUNK" : result.tier, leadScore: result.score, stage, whyHot: why }),
     // The chat is fresher than the form: its answers win.
     ...(q.name && !lead.firstName ? { firstName: q.name } : {}),
     ...(q.budget ? { budget: q.budget } : {}),
@@ -170,7 +209,7 @@ export async function saveQualification(
         data: {
           leadId: lead.id,
           type: "qual.saved",
-          payload: { tier: result.tier, score: result.score, stage, kippsTier: theirs, kippsScore: q.lead_score ?? null, reasons: result.reasons },
+          payload: { tier: result.tier, score: result.score, stage, keptStage: kept, kippsTier: theirs, kippsScore: q.lead_score ?? null, reasons: result.reasons },
         },
       }),
     ]);
@@ -178,7 +217,11 @@ export async function saveQualification(
     await afterQualification(lead, updated).catch((err) => logger.error({ err, leadId: lead.id }, "follow-up planning failed"));
     refreshKippsContact(lead.id);
   })();
-  chain(phone.e164, persisted);
+  release(persisted);
 
-  return { result: { leadId: lead.id, created, tier: result.tier, score: result.score, stage, whyHot: why, kippsTier: theirs }, persisted };
+  // What the agent is told is where the lead now stands, so a kept HOT lead isn't handled as WARM in the chat.
+  const shown = kept
+    ? { tier: lead.tier ?? result.tier, score: lead.leadScore ?? result.score, whyHot: lead.whyHot ?? why }
+    : { tier: result.tier, score: result.score, whyHot: why };
+  return { result: { leadId: lead.id, created, ...shown, stage, kippsTier: theirs }, persisted };
 }
