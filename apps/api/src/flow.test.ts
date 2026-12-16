@@ -7,6 +7,7 @@ import { drain } from "./lib/background.js";
 import { prisma } from "./lib/prisma.js";
 import { ackToken, escalateDue } from "./services/escalationService.js";
 import { sendDueFollowUps } from "./services/followUpService.js";
+import { detectHandoffs } from "./services/handoffWatch.js";
 
 const run = process.env.DB_TESTS === "1";
 const app = createApp();
@@ -173,6 +174,37 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
     expect(await prisma.escalation.count({ where: { lead: { phone: "+919812340010" } } })).toBe(0);
 
     expect((await request(app).post("/hooks/kipps/handoff").set(HOOK).send({ phone: "12" })).status).toBe(422);
+  });
+
+  it("handoff from Riya's line: handed over once, the hook after it does not repeat it, old lines are ignored", async () => {
+    const now = new Date();
+    const ago = (min: number) => new Date(now.getTime() - min * 60_000);
+    const LINE = "Main hamare property expert ko jod rahi hoon, woh isi chat mein jaldi reply karenge.";
+    const chats = async () => [
+      { phone: "919812340011", manual: false, messages: [
+        { role: "user", content: "Mujhe kisi insaan se baat karni hai", at: ago(2) },
+        { role: "assistant", content: LINE, at: ago(1) },
+      ] },
+      { phone: "919812340012", manual: false, messages: [{ role: "assistant", content: LINE, at: ago(180) }] },
+    ];
+
+    expect(await detectHandoffs(now, chats)).toBe(1);
+    await drain();
+    const lead = await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340011" }, include: { events: true, escalations: true } });
+    const handoffs = lead.events.filter((e) => e.type === "human.handoff");
+    expect(handoffs).toHaveLength(1);
+    expect(handoffs[0]?.payload).toMatchObject({ reason: "asked_human", note: "Mujhe kisi insaan se baat karni hai", source: "agent_line" });
+    expect(lead.escalations).toHaveLength(1);
+
+    // The next worker tick sees the same line: nothing new.
+    expect(await detectHandoffs(now, chats)).toBe(0);
+    // Kipps finally calls notify_handoff for the same handoff: already done.
+    await request(app).post("/hooks/kipps/handoff").set(HOOK).send({ phone: "9812340011", reason: "asked_human" });
+    await drain();
+    expect(await prisma.event.count({ where: { leadId: lead.id, type: "human.handoff" } })).toBe(1);
+
+    // A 3-hour-old line from another chat is not acted on.
+    expect(await prisma.lead.findUnique({ where: { phone: "+919812340012" } })).toBeNull();
   });
 
   it("web ack: signed token works, a forged one does not", async () => {

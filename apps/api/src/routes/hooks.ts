@@ -6,6 +6,9 @@ import { afterPrevious, chain, track } from "../lib/background.js";
 import { prisma } from "../lib/prisma.js";
 import { requireHookSecret } from "../middleware/auth.js";
 import { ackByPhones, handOffToHuman, handoffReason } from "../services/escalationService.js";
+import { agentDateHints } from "../services/followUpService.js";
+import { recentHandoff } from "../services/handoffWatch.js";
+import { refreshKippsContact } from "../services/kippsSync.js";
 import { findOrCreateLead, saveQualification } from "../services/qualificationService.js";
 
 export const hooksRouter = Router();
@@ -40,20 +43,38 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
   }
   track(saved.persisted, "save_qualification");
   const { result } = saved;
+  // The model does not know today's date and gets the calendar format wrong: hand it both, ready to use.
+  const dates = agentDateHints(parsed.data.visit_slot);
   res.json({
     ok: true,
     tier: result.tier,
     score: result.score,
     stage: result.stage,
-    // What the agent should tell the buyer next. Hot: a human calls within minutes.
-    next:
-      result.tier === "HOT"
-        ? "hot: tell the buyer our property expert will call within 15 minutes"
-        : result.tier === "JUNK"
-          ? "junk: thank them politely and close the chat"
-          : "continue: answer questions, offer brochure and a visit slot",
+    ...dates,
+    next: nextStep(result.tier, dates),
   });
 });
+
+/**
+ * What the agent should do next, as plain steps. Tool calls are named with their exact values, because the
+ * agent tends to say "invite bhej diya" without calling the function at all.
+ */
+function nextStep(tier: string, dates: { visit_date?: string; visit_time?: string }): string {
+  if (tier === "JUNK") return "junk: thank them politely and close the chat";
+  const steps: string[] = [];
+  if (tier === "HOT") steps.push('hot: say "Bahut badhiya! Hamare property expert 15 minute ke andar aapko call karenge."');
+  if (dates.visit_date && dates.visit_time) {
+    steps.push(
+      `visit saved for ${dates.visit_date} ${dates.visit_time} IST: say "Slot note kar liya", then ask for their email for the calendar invite.`,
+      `When they give an email, CALL book_appointment_google_Calendar with date=${dates.visit_date}, time=${dates.visit_time}, name, email, phone_number = last 10 digits of their number. Say "Invite bhej diya" only if that call succeeded.`,
+    );
+  } else if (tier === "HOT") {
+    steps.push("ask which weekend visit slot suits them");
+  } else {
+    steps.push("continue: answer questions (CALL the knowledge base function for any project fact), offer a visit slot");
+  }
+  return steps.join(" ");
+}
 
 const handoffSchema = z.object({
   phone: z.union([z.string(), z.number()]).transform((v) => String(v).trim()),
@@ -62,8 +83,10 @@ const handoffSchema = z.object({
 });
 
 /**
- * The agent's `handoff` API Function: called right before Kipps' "Assign to Human Agent" when the buyer
+ * The agent's `notify_handoff` API Function (named `handoff` until 16 Dec): called right before Kipps' "Assign to Human Agent" when the buyer
  * asks for a person, is upset, or wants to negotiate. Answers at once; the rep card goes out after.
+ * Kipps often does not make this call, so the worker also spots Riya's handoff line (handoffWatch.ts);
+ * whichever comes first does the handoff, the other sees it is done.
  */
 hooksRouter.post("/hooks/kipps/handoff", async (req, res) => {
   const parsed = handoffSchema.safeParse(req.body ?? {});
@@ -78,7 +101,11 @@ hooksRouter.post("/hooks/kipps/handoff", async (req, res) => {
   await afterPrevious(e164);
   const work = (async () => {
     const { lead } = await findOrCreateLead(e164, {}, "handoff");
+    // The worker may have picked this handoff up from Riya's line already.
+    if (await recentHandoff(lead.id)) return;
     await handOffToHuman(lead.id, reason, note);
+    // Tag the Kipps contact ourselves: the agent's own tag_human_handoff call is not reliable.
+    refreshKippsContact(lead.id, ["human-handoff"]);
   })();
   chain(e164, work);
   track(work, "handoff");

@@ -25,6 +25,27 @@ const templateName: Record<TemplateKind, () => string | undefined> = {
 const IST_OFFSET_MIN = 330;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** A UTC instant as IST wall-clock parts. */
+function istParts(at: Date) {
+  const d = new Date(at.getTime() + IST_OFFSET_MIN * 60_000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return { date: `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`, time: `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`, day: DAYS[d.getUTCDay()]! };
+}
+
+/**
+ * Dates for the WhatsApp agent, in the save_qualification reply: today in IST (the model does not know it),
+ * and the visit as YYYY-MM-DD + HH:MM, exactly what the Google Calendar functions take.
+ */
+export function agentDateHints(slotText: string | null | undefined, now = new Date()): { today: string; visit_date?: string; visit_time?: string } {
+  const today = istParts(now);
+  const at = parseVisitSlot(slotText, now);
+  if (!at) return { today: `${today.date} (${today.day})` };
+  const visit = istParts(at);
+  return { today: `${today.date} (${today.day})`, visit_date: visit.date, visit_time: visit.time };
+}
+
 /**
  * A visit slot as the chat wrote it → a real time. Understands ISO ("2026-12-21T11:00+05:30") and
  * "Sat 21 Dec, 11am" / "21 December 11:30 AM" (read as IST). No year: the next such date from `now`.
@@ -148,10 +169,35 @@ export function followUpDue(kind: Planned, lead: Pick<Lead, "visitSlot">, now = 
   if (kind === "warm_nurture") return new Date(now.getTime() + env.NURTURE_DELAY_HOURS * 3_600_000);
   if (!lead.visitSlot || lead.visitSlot.getTime() <= now.getTime()) return null;
   const due = lead.visitSlot.getTime() - env.VISIT_REMINDER_HOURS * 3_600_000;
-  return new Date(Math.max(due, now.getTime()));
+  if (due >= now.getTime()) return new Date(due);
+  // Under VISIT_REMINDER_HOURS away. The approved visit_reminder says "kal", so it only goes when the visit is
+  // tomorrow (IST). A visit later today gets none: the confirmation has only just gone out.
+  return istParts(lead.visitSlot).date === istParts(new Date(now.getTime() + 86_400_000)).date ? now : null;
 }
 
-export type SendOutcome = "sent" | "logged" | "failed";
+export type SendOutcome = "sent" | "logged" | "failed" | "optout";
+
+/**
+ * Did the buyer say STOP on WhatsApp (button or text)? Then the lead is OPTOUT from now on, whether or not
+ * Riya saved it: nothing more goes out. Could not check (Kipps down) = carry on; Riya's own save still counts.
+ */
+export async function stoppedOnWhatsApp(lead: Lead): Promise<boolean> {
+  if (lead.stage === "OPTOUT") return true;
+  if (lead.isSimulated || !env.KIPPS_WHATSAPP_AGENT_ID || !kipps.isConfigured()) return false;
+  let at: Date | null;
+  try {
+    at = await kipps.buyerStopAt(lead.phone);
+  } catch (err) {
+    logger.warn({ leadId: lead.id, err: err instanceof Error ? err.message : String(err) }, "STOP check failed");
+    return false;
+  }
+  if (!at) return false;
+  const moved = await prisma.lead.updateMany({ where: { id: lead.id, stage: { not: "OPTOUT" } }, data: { stage: "OPTOUT", tier: "JUNK" } });
+  if (moved.count > 0) {
+    await prisma.event.create({ data: { leadId: lead.id, type: "lead.optout", payload: { source: "whatsapp_stop", at: at.toISOString() } } });
+  }
+  return true;
+}
 
 /** Send one buyer template now. Every outcome lands on the lead's timeline as template.<outcome>. */
 export async function sendBuyerTemplate(lead: Lead, kind: TemplateKind): Promise<{ outcome: SendOutcome; error?: string }> {
@@ -160,6 +206,10 @@ export async function sendBuyerTemplate(lead: Lead, kind: TemplateKind): Promise
   if (!name || !env.KIPPS_WHATSAPP_AGENT_ID || !kipps.isConfigured()) {
     await prisma.event.create({ data: { leadId: lead.id, type: "template.logged", payload: { kind, params, reason: "template_not_configured" } } });
     return { outcome: "logged" };
+  }
+  if (await stoppedOnWhatsApp(lead)) {
+    await prisma.event.create({ data: { leadId: lead.id, type: "template.skipped", payload: { kind, template: name, reason: "optout" } } });
+    return { outcome: "optout" };
   }
   try {
     const { messageId } = await kipps.sendTemplate({ to: lead.phone, templateName: name, bodyParams: params });
@@ -216,6 +266,7 @@ export type CallOutcome = "started" | "failed" | "not_configured" | "not_callabl
  */
 export async function startNoReplyCall(lead: Lead, via: string): Promise<{ outcome: CallOutcome; precall?: SendOutcome; error?: string; status?: number | null }> {
   if (!lead.consentAt || lead.stage === "OPTOUT" || lead.stage === "JUNK" || lead.isSimulated) return { outcome: "not_callable" };
+  if (await stoppedOnWhatsApp(lead)) return { outcome: "not_callable" };
   if (!env.KIPPS_VOICEBOT_ID || !kipps.isConfigured()) {
     await prisma.event.create({ data: { leadId: lead.id, type: "call.logged", payload: { via, reason: "voicebot_not_configured" } } });
     return { outcome: "not_configured" };
@@ -256,7 +307,7 @@ async function buyerReplied(lead: Lead, since: Date): Promise<boolean | null> {
 async function plan(lead: Lead, kind: Planned, now: Date): Promise<FollowUp | null> {
   const dueAt = followUpDue(kind, lead, now);
   if (!dueAt) {
-    await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind, reason: "visit_time_unknown_or_past", slot: lead.visitSlotText } } });
+    await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind, reason: "visit_today_past_or_unknown", slot: lead.visitSlotText } } });
     return null;
   }
   const existing = await prisma.followUp.findUnique({ where: { leadId_kind: { leadId: lead.id, kind } } });
@@ -329,7 +380,7 @@ export async function sendDueFollowUps(now = new Date()): Promise<number> {
     }
 
     const result = await sendBuyerTemplate(lead, f.kind as TemplateKind);
-    const status = result.outcome === "sent" ? "SENT" : result.outcome === "logged" ? "LOGGED" : "FAILED";
+    const status = result.outcome === "sent" ? "SENT" : result.outcome === "logged" ? "LOGGED" : result.outcome === "optout" ? "SKIPPED" : "FAILED";
     await prisma.followUp.update({ where: { id: f.id }, data: { status, sentAt: new Date(), error: result.error ?? null } });
     sent++;
   }

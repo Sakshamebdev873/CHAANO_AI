@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 process.env.KIPPS_API_KEY = "test-key";
 process.env.KIPPS_BASE_URL = "https://backend.kipps.ai";
+process.env.KIPPS_WHATSAPP_AGENT_ID = "agent-1";
 process.env.DATABASE_URL ??= "postgresql://unused@localhost/unused";
 
 let mod: typeof import("./kipps.js");
@@ -76,6 +77,15 @@ describe("upsertContact", () => {
     expect(calls[1]?.body).toEqual({ first_name: "Rahul", tags: ["chhaano"], custom_fields: body.custom_fields });
   });
 
+  it("keeps tags Kipps already has (e.g. Riya's hot-lead) when it PATCHes", async () => {
+    mockFetch(
+      { json: { results: [{ id: "c1", phone_number: "919812345678", tags: [{ id: "t1", name: "hot-lead" }, { id: "t2", name: "chhaano" }, "visit-booked"] }] } },
+      { json: {} },
+    );
+    await mod.kipps.upsertContact(body);
+    expect((calls[1]?.body as { tags: string[] }).tags).toEqual(["chhaano", "hot-lead", "visit-booked"]);
+  });
+
   it("falls back to PATCH when the POST loses a create race (400)", async () => {
     mockFetch(
       { json: { results: [] } },
@@ -120,5 +130,85 @@ describe("bulk upsert", () => {
     expect(r).toEqual({ total_rows: 1, created: 1, updated: 0, failed: 0, errors: [] });
     expect(calls[0]?.url).toBe("https://backend.kipps.ai/api/v1/contacts/contacts/bulk_upload_text/");
     expect(calls[0]?.body).toHaveProperty("csv_text");
+  });
+});
+
+describe("STOP on WhatsApp", () => {
+  it.each([
+    ["Button: STOP", true],
+    ["STOP", true],
+    ["stop", true],
+    ["Message mat bhejo", true],
+    ["मत भेजो", true],
+    ["Unsubscribe please", true],
+    ["Button: Baad mein", false],
+    ["bus stop ke paas hai?", false],
+    ["stop by on Saturday", false],
+    ["2 BHK ka price kya hai?", false],
+  ])("isStopMessage(%j) = %s", (text, want) => {
+    expect(mod.isStopMessage(text)).toBe(want);
+  });
+
+  it("buyerStopAt: the latest STOP the buyer sent, from this phone's conversation only", async () => {
+    mockFetch({
+      json: {
+        results: [
+          { phone_number: "919812345678", messages: [
+            { role: "assistant", content: "STOP bhejein, hum dobara message nahi karenge", created_at: "2026-12-15T15:36:16" },
+            { role: "user", content: "Button: STOP", created_at: "2026-12-15T15:37:37.1" },
+            { role: "user", content: "2 BHK ka price?", created_at: "2026-12-15T17:19:40" },
+          ] },
+          { phone_number: "919812345670", messages: [{ role: "user", content: "STOP", created_at: "2026-12-15T18:00:00" }] },
+        ],
+      },
+    });
+    const at = await mod.kipps.buyerStopAt("+919812345678");
+    expect(at?.toISOString()).toBe("2026-12-15T15:37:37.100Z");
+  });
+
+  it("buyerStopAt: null when the buyer never said STOP", async () => {
+    mockFetch({ json: { results: [{ phone_number: "919812345678", messages: [{ role: "user", content: "Haan, details bhejo", created_at: "2026-12-15T15:37:37" }] }] } });
+    expect(await mod.kipps.buyerStopAt("+919812345678")).toBeNull();
+  });
+});
+
+describe("Riya's handoff line", () => {
+  it("isHandoffLine: the prompt's fixed sentence and close variants, not other replies", () => {
+    expect(mod.isHandoffLine("Main hamare property expert ko jod rahi hoon, woh isi chat mein jaldi reply karenge.")).toBe(true);
+    expect(mod.isHandoffLine("Main aapko hamari sales team se jod rahi hun.")).toBe(true);
+    expect(mod.isHandoffLine("Hamare property expert 15 minute ke andar aapko call karenge.")).toBe(false);
+    expect(mod.isHandoffLine("Slot note kar liya. Calendar invite bhejne ke liye email share kar dijiye.")).toBe(false);
+    expect(mod.isHandoffLine(null)).toBe(false);
+  });
+
+  it("recentChats: every chat on the agent, all pages up to the limit, messages oldest first", async () => {
+    mockFetch(
+      {
+        json: {
+          next: "https://backend.kipps.ai/integrations/whatsapp-conversation-by-number/?agent=agent-1&page=2",
+          results: [
+            { phone_number: "919812345601", manual_reply_enabled: false, messages: [
+              { role: "assistant", content: "b", created_at: "2026-12-15T18:52:01.7" },
+              { role: "user", content: "a", created_at: "2026-12-15T18:51:58" },
+              { role: "user", content: "no time" },
+            ] },
+          ],
+        },
+      },
+      { json: { next: null, results: [{ phone_number: "+919812345602", manual_reply_enabled: true, messages: [] }] } },
+    );
+    const chats = await mod.kipps.recentChats();
+    expect(calls[0]?.url).toContain("agent=agent-1");
+    expect(calls[1]?.url).toContain("page=2");
+    expect(chats).toHaveLength(2);
+    expect(chats[0]?.messages.map((m) => m.content)).toEqual(["a", "b"]);
+    expect(chats[0]?.messages[1]?.at.toISOString()).toBe("2026-12-15T18:52:01.700Z");
+    expect(chats[1]).toMatchObject({ phone: "+919812345602", manual: true });
+  });
+
+  it("recentChats: stops at maxPages", async () => {
+    mockFetch({ json: { next: "https://backend.kipps.ai/x?page=2", results: [] } });
+    expect(await mod.kipps.recentChats(1)).toEqual([]);
+    expect(calls).toHaveLength(1);
   });
 });

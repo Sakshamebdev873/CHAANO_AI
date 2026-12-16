@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { KippsContactBody, KippsContactPayload } from "@chhaano/shared";
+import { detectDisqualifier, type KippsContactBody, type KippsContactPayload } from "@chhaano/shared";
 import { env } from "../env.js";
 import { logger } from "./logger.js";
 
@@ -147,6 +147,8 @@ export interface KippsContact {
   phone_number: string;
   first_name?: string | null;
   custom_fields?: Record<string, unknown>;
+  /** Kipps returns tag objects; older rows may hold bare names. */
+  tags?: Array<{ name?: string | null } | string> | null;
 }
 
 export interface BulkUpsertResult {
@@ -205,11 +207,16 @@ async function findContactByPhone(phone: string): Promise<KippsContact | undefin
   return page.results.find((c) => samePhone(c.phone_number, phone));
 }
 
-async function patchContact(id: string, body: KippsContactBody): Promise<UpsertResult> {
-  // Keep the contact's original source; only refresh name, tags and fields.
+async function patchContact(contact: KippsContact, body: KippsContactBody): Promise<UpsertResult> {
+  // Keep the contact's original source; only refresh name, tags and fields. A PATCH replaces the tag
+  // list, so keep the tags already on the contact (Riya's hot-lead, visit-booked, human-handoff, broker).
   const { phone_number: _phone, source: _source, ...patch } = body;
-  await request<unknown>(api(`${CONTACTS}${id}/`), { method: "PATCH", body: patch });
-  return { action: "updated", contactId: id };
+  if (patch.tags) {
+    const kept = (contact.tags ?? []).map((t) => (typeof t === "string" ? t : t?.name)).filter((t): t is string => Boolean(t));
+    patch.tags = [...new Set([...patch.tags, ...kept])];
+  }
+  await request<unknown>(api(`${CONTACTS}${contact.id}/`), { method: "PATCH", body: patch });
+  return { action: "updated", contactId: contact.id };
 }
 
 function csvCell(value: unknown): string {
@@ -250,6 +257,58 @@ export function toContactsCsvChunks(rows: readonly KippsContactBody[], maxChars 
   }
   if (current.length > 0) chunks.push([header, ...current].join("\n"));
   return chunks;
+}
+
+/** A buyer's WhatsApp message that means "stop messaging me". A quick-reply tap arrives as "Button: STOP". */
+export function isStopMessage(content: unknown): boolean {
+  const text = String(content ?? "").replace(/^\s*button:\s*/i, "").trim();
+  return detectDisqualifier(text) === "optout";
+}
+
+/**
+ * Riya's fixed handoff sentence, "Main hamare property expert ko jod rahi hoon, woh isi chat mein jaldi
+ * reply karenge." Kipps does not reliably run her notify_handoff function, so Express spots this line instead.
+ */
+export function isHandoffLine(content: unknown): boolean {
+  const text = String(content ?? "").toLowerCase();
+  return /\bjod\s+rah[ia]\s+h(?:oo|u)n\b/.test(text) && /\b(?:expert|team|colleague|insaan|sales)\b/.test(text);
+}
+
+export interface KippsChatMessage {
+  role: string;
+  content: unknown;
+  at: Date;
+}
+
+export interface KippsChat {
+  /** Digits as Kipps keeps them, e.g. 919812345601 (sometimes with a +). */
+  phone: string;
+  manual: boolean;
+  /** The last messages Kipps returns for this chat (about 10), oldest first. */
+  messages: KippsChatMessage[];
+}
+
+/**
+ * The buyer's own messages (role "user") among the last ones Kipps keeps for this phone on our WhatsApp
+ * agent. Kipps' search is a substring match, so other numbers can come back too: keep only this one.
+ */
+async function buyerMessages(phone: string): Promise<Array<{ content: unknown; at: Date }>> {
+  const agentId = env.KIPPS_WHATSAPP_AGENT_ID;
+  if (!agentId) throw new KippsError("KIPPS_WHATSAPP_AGENT_ID is not set");
+  const last10 = digits(phone).slice(-10);
+  const url = new URL(api("/integrations/whatsapp-conversation-by-number/"));
+  url.searchParams.set("agent", agentId);
+  url.searchParams.set("search", last10);
+  const res = await request<{ results?: Array<{ phone_number?: string; messages?: Array<Record<string, unknown>> }> }>(url.toString());
+  const out: Array<{ content: unknown; at: Date }> = [];
+  for (const c of res?.results ?? []) {
+    if (!digits(String(c.phone_number ?? "")).endsWith(last10)) continue;
+    for (const m of c.messages ?? []) {
+      const at = m.role === "user" ? kippsTime(m.created_at) : null;
+      if (at) out.push({ content: m.content, at });
+    }
+  }
+  return out;
 }
 
 export const kipps = {
@@ -297,7 +356,7 @@ export const kipps = {
    */
   upsertContact: async (body: KippsContactBody): Promise<UpsertResult> => {
     const existing = await findContactByPhone(body.phone_number);
-    if (existing) return patchContact(existing.id, body);
+    if (existing) return patchContact(existing, body);
     try {
       await request<unknown>(api(CONTACTS), { method: "POST", body });
       return { action: "created" };
@@ -305,7 +364,7 @@ export const kipps = {
       if (!(err instanceof KippsError) || err.status !== 400) throw err;
       const now = await findContactByPhone(body.phone_number);
       if (!now) throw err;
-      return patchContact(now.id, body);
+      return patchContact(now, body);
     }
   },
 
@@ -394,22 +453,48 @@ export const kipps = {
    * the last messages Kipps returns. Kipps gives created_at in UTC without a zone.
    */
   lastBuyerMessageAt: async (phone: string): Promise<Date | null> => {
+    let last: Date | null = null;
+    for (const m of await buyerMessages(phone)) if (!last || m.at > last) last = m.at;
+    return last;
+  },
+
+  /**
+   * Every chat on our WhatsApp agent with its last messages, newest chats first. One page holds many chats;
+   * we stop after maxPages so a big inbox cannot make a worker tick slow.
+   */
+  recentChats: async (maxPages = 5): Promise<KippsChat[]> => {
     const agentId = env.KIPPS_WHATSAPP_AGENT_ID;
     if (!agentId) throw new KippsError("KIPPS_WHATSAPP_AGENT_ID is not set");
-    const digits = phone.replace(/\D/g, "").slice(-10);
-    const url = new URL(api("/integrations/whatsapp-conversation-by-number/"));
-    url.searchParams.set("agent", agentId);
-    url.searchParams.set("search", digits);
-    const res = await request<{ results?: Array<{ phone_number?: string; messages?: Array<Record<string, unknown>> }> }>(url.toString());
-    let last: Date | null = null;
-    for (const c of res?.results ?? []) {
-      if (!String(c.phone_number ?? "").replace(/\D/g, "").endsWith(digits)) continue;
-      for (const m of c.messages ?? []) {
-        if (m.role !== "user") continue;
-        const at = kippsTime(m.created_at);
-        if (at && (!last || at > last)) last = at;
+    const first = new URL(api("/integrations/whatsapp-conversation-by-number/"));
+    first.searchParams.set("agent", agentId);
+    let url: string | null = first.toString();
+    const out: KippsChat[] = [];
+    for (let page = 0; url && page < maxPages; page++) {
+      const res: {
+        next?: string | null;
+        results?: Array<{ phone_number?: string; manual_reply_enabled?: boolean; messages?: Array<Record<string, unknown>> }>;
+      } = await request(url);
+      for (const c of res?.results ?? []) {
+        const messages: KippsChatMessage[] = [];
+        for (const m of c.messages ?? []) {
+          const at = kippsTime(m.created_at);
+          if (at) messages.push({ role: String(m.role ?? ""), content: m.content, at });
+        }
+        messages.sort((a, b) => a.at.getTime() - b.at.getTime());
+        out.push({ phone: String(c.phone_number ?? ""), manual: Boolean(c.manual_reply_enabled), messages });
       }
+      url = res?.next ?? null;
     }
+    return out;
+  },
+
+  /**
+   * When the buyer last told us to stop (the lead_opener's STOP button, or "STOP" / "mat bhejo" typed), or null.
+   * Riya should save that as disqualifier "optout", but we check here too before any template or call goes out.
+   */
+  buyerStopAt: async (phone: string): Promise<Date | null> => {
+    let last: Date | null = null;
+    for (const m of await buyerMessages(phone)) if (isStopMessage(m.content) && (!last || m.at > last)) last = m.at;
     return last;
   },
 

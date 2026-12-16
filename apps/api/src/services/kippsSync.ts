@@ -31,7 +31,7 @@ function skipReason(lead: Lead): SyncOutcome | undefined {
  *     this lead before, push the lead there too. That starts qualification, and it is the backup route for the
  *     contact when step 1 fails.
  */
-export async function syncLeadToKipps(leadId: string, opts: { contactDone?: boolean; contactOnly?: boolean } = {}): Promise<SyncOutcome> {
+export async function syncLeadToKipps(leadId: string, opts: { contactDone?: boolean; contactOnly?: boolean; extraTags?: readonly string[] } = {}): Promise<SyncOutcome> {
   const lead = await prisma.lead.findUnique({ where: { id: leadId } });
   if (!lead) return "skipped:missing";
 
@@ -44,7 +44,7 @@ export async function syncLeadToKipps(leadId: string, opts: { contactDone?: bool
   let synced = Boolean(opts.contactDone);
 
   if (!opts.contactDone) {
-    const body = toKippsContact(lead);
+    const body = toKippsContact(lead, opts.extraTags);
     try {
       const result = await kipps.upsertContact(body);
       await prisma.event.create({ data: { leadId: lead.id, type: "kipps.upsert", payload: { request: { ...body }, result: { ...result } } } });
@@ -96,7 +96,7 @@ async function bulkUpsert(leadIds: string[]): Promise<Set<string>> {
   if (leads.length < BULK_MIN) return new Set();
 
   try {
-    const result = await kipps.bulkUpsertContacts(leads.map(toKippsContact));
+    const result = await kipps.bulkUpsertContacts(leads.map((l) => toKippsContact(l)));
     logger.info({ ...result, errors: result.errors.length }, "kipps bulk upsert");
     if (result.failed > 0) {
       logger.warn({ failed: result.failed, errors: result.errors.slice(0, 5) }, "kipps bulk upsert had failures, retrying one by one");
@@ -127,7 +127,10 @@ export function enqueueKippsSync(leadIds: string[]): void {
   })().catch((err) => logger.error({ err }, "kipps batch sync crashed"));
 }
 
-/** Refresh a lead's Kipps contact fields (score, tier, why_hot...) in the background. Never restarts the workflow. */
-export function refreshKippsContact(leadId: string): void {
-  track(syncLeadToKipps(leadId, { contactOnly: true }), "kipps contact refresh");
+/**
+ * Refresh a lead's Kipps contact fields (score, tier, why_hot, tags) in the background. Never restarts the workflow.
+ * extraTags: a tag our state does not keep, e.g. "human-handoff" when the agent hands the chat over.
+ */
+export function refreshKippsContact(leadId: string, extraTags: readonly string[] = []): void {
+  track(syncLeadToKipps(leadId, { contactOnly: true, extraTags }), "kipps contact refresh");
 }

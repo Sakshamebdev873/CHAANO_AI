@@ -3,11 +3,13 @@ import { logger } from "./lib/logger.js";
 import { checkDeliveries } from "./services/deliveryService.js";
 import { escalateDue } from "./services/escalationService.js";
 import { sendDueFollowUps } from "./services/followUpService.js";
+import { detectHandoffs } from "./services/handoffWatch.js";
 import { pollKippsQualifications } from "./services/kippsPoll.js";
 import { getEscalationSetting } from "./services/workspaceSettings.js";
 
 /**
- * In-process worker. Every WORKER_INTERVAL_SECONDS: move overdue escalations to the backup rep,
+ * In-process worker. Every WORKER_INTERVAL_SECONDS: hand chats to a person when Riya said her handoff
+ * line (Kipps does not reliably call our handoff hook), move overdue escalations to the backup rep,
  * send due follow-ups (visit reminder, warm nurture), and read back whether recent WhatsApp sends
  * reached the phone (Meta can drop an accepted message later).
  * Every KIPPS_POLL_SECONDS (when a Triage campaign is set): read new qualification results from Kipps.
@@ -26,6 +28,13 @@ export function startWorker(): () => void {
     if (running) return;
     running = true;
     try {
+      // First, and on its own: a Kipps outage here must not hold up escalations or follow-ups.
+      const handed = await detectHandoffs().catch((err: unknown) => {
+        logger.warn({ err }, "reading agent chats for handoffs failed");
+        return 0;
+      });
+      if (handed > 0) logger.info({ handed }, "chats handed to a person (agent's handoff line)");
+
       const moved = await escalateDue();
       if (moved > 0) logger.info({ moved }, "escalations moved to backup rep");
 

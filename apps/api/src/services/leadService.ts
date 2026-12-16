@@ -122,8 +122,19 @@ export function toKippsPayload(lead: Lead): KippsContactPayload {
   return payload;
 }
 
+/**
+ * Tags for the lead's Kipps contact, set from our side so the Contacts screen is right even when the WhatsApp
+ * agent skips its Tag Contact functions. Same names as the agent's tags. The PATCH keeps tags already there.
+ */
+export function contactTags(lead: Pick<Lead, "tier" | "stage" | "visitSlotText" | "visitSlot">, extra: readonly string[] = []): string[] {
+  const tags = [KIPPS_CONTACT_TAG];
+  if (lead.tier === "HOT") tags.push("hot-lead");
+  if (lead.stage === "VISIT_BOOKED" || lead.visitSlotText || lead.visitSlot) tags.push("visit-booked");
+  return [...new Set([...tags, ...extra])];
+}
+
 /** The lead as a Kipps Contact (Contacts REST API). Keys match `KIPPS_CUSTOM_FIELDS`. */
-export function toKippsContact(lead: Lead): KippsContactBody {
+export function toKippsContact(lead: Lead, extraTags: readonly string[] = []): KippsContactBody {
   const fields: KippsCustomFields = {
     enquiry_count: lead.enquiryCount,
     stage: lead.stage.toLowerCase(),
@@ -142,7 +153,7 @@ export function toKippsContact(lead: Lead): KippsContactBody {
   const body: KippsContactBody = {
     phone_number: lead.phone,
     source: toKippsSource(lead.sources[0]),
-    tags: [KIPPS_CONTACT_TAG],
+    tags: contactTags(lead, extraTags),
     custom_fields: fields,
   };
   if (lead.firstName) body.first_name = lead.firstName;

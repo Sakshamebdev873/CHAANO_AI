@@ -126,9 +126,15 @@ export function handoffReason(raw: string | undefined): HandoffReason {
  * why, with the same ack timer as a HOT lead. A lead that already has an open escalation keeps it (its rep
  * already has a card); an opted-out lead gets no card.
  */
-export async function handOffToHuman(leadId: string, reason: HandoffReason, note?: string): Promise<{ escalationId: string | null }> {
+export async function handOffToHuman(
+  leadId: string,
+  reason: HandoffReason,
+  note?: string,
+  /** agent_function: the notify_handoff hook; agent_line: Express spotted Riya's handoff line (handoffWatch). */
+  source: "agent_function" | "agent_line" = "agent_function",
+): Promise<{ escalationId: string | null }> {
   const lead = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
-  await prisma.event.create({ data: { leadId, type: "human.handoff", payload: { reason, note: note ?? null } } });
+  await prisma.event.create({ data: { leadId, type: "human.handoff", payload: { reason, note: note ?? null, source } } });
   if (lead.stage === "OPTOUT") return { escalationId: null };
   const why = [HANDOFF_TEXT[reason], note].filter(Boolean).join(": ").slice(0, 200);
   const esc = await openEscalation(leadId, { why });

@@ -109,8 +109,12 @@ describe("followUpDue", () => {
     expect(mod.followUpDue("visit_reminder", { visitSlot: ist("2026-12-21T11:00:00") }, NOW)?.toISOString()).toBe(ist("2026-12-20T11:00:00").toISOString());
   });
 
-  it("visit sooner than 24 h: reminder now", () => {
-    expect(mod.followUpDue("visit_reminder", { visitSlot: ist("2026-12-14T18:00:00") }, NOW)?.getTime()).toBe(NOW.getTime());
+  it("visit tomorrow but under 24 h away: reminder now", () => {
+    expect(mod.followUpDue("visit_reminder", { visitSlot: ist("2026-12-15T10:00:00") }, NOW)?.getTime()).toBe(NOW.getTime());
+  });
+
+  it("visit later today: no reminder (the approved text says \"kal\", and the confirmation just went)", () => {
+    expect(mod.followUpDue("visit_reminder", { visitSlot: ist("2026-12-14T18:00:00") }, NOW)).toBeNull();
   });
 
   it("no parsed visit time, or a past one: no reminder", () => {
@@ -124,5 +128,21 @@ describe("followUpDue", () => {
 
   it("nurture 72 h after turning warm", () => {
     expect(mod.followUpDue("warm_nurture", { visitSlot: null }, NOW)?.getTime()).toBe(NOW.getTime() + 72 * 3_600_000);
+  });
+});
+
+describe("agentDateHints", () => {
+  it("today in IST, and the visit as YYYY-MM-DD + HH:MM for the calendar functions", () => {
+    expect(mod.agentDateHints("Saturday 4pm", NOW)).toEqual({ today: "2026-12-14 (Monday)", visit_date: "2026-12-19", visit_time: "16:00" });
+    expect(mod.agentDateHints("Sat 19 Dec, 12:30 pm", NOW)).toEqual({ today: "2026-12-14 (Monday)", visit_date: "2026-12-19", visit_time: "12:30" });
+  });
+
+  it("no slot, or one we cannot read: only today", () => {
+    expect(mod.agentDateHints(undefined, NOW)).toEqual({ today: "2026-12-14 (Monday)" });
+    expect(mod.agentDateHints("jab free ho", NOW)).toEqual({ today: "2026-12-14 (Monday)" });
+  });
+
+  it("just before midnight UTC is already the next day in IST", () => {
+    expect(mod.agentDateHints(undefined, new Date("2026-12-15T19:00:00Z")).today).toBe("2026-12-16 (Wednesday)");
   });
 });
