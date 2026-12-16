@@ -88,6 +88,10 @@ export function eventDetail(e: LeadDetail["events"][number]): string {
   if (e.type === "card.undelivered" && p.message) return String(p.message);
   if (e.type.startsWith("escalation.") && p.rep) return String(p.rep);
   if (e.type === "human.handoff") return [String(p.reason ?? "").replace(/_/g, " "), p.note].filter(Boolean).map(String).join(" · ");
+  if (e.type === "call.started" || e.type === "call.logged") {
+    const why = p.via === "rep_no_ack" ? "no rep called in time" : p.via === "no_reply_timer" ? "buyer did not reply" : p.via;
+    return [why, p.demoTo ? `demo: rang ${String(p.demoTo)}` : null].filter(Boolean).map(String).join(" · ");
+  }
   if (e.type === "call.failed") return [p.body ?? p.message, p.via].filter(Boolean).map(String).join(" · ");
   if (e.type.endsWith(".failed") && p.message) return String(p.message);
   return "";

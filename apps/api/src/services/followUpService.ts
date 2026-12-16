@@ -1,3 +1,4 @@
+import { normalizePhone } from "@chhaano/shared";
 import type { FollowUp, Lead } from "../generated/prisma/client.js";
 import { env } from "../env.js";
 import { KippsError, kipps } from "../lib/kipps.js";
@@ -200,21 +201,23 @@ export async function stoppedOnWhatsApp(lead: Lead): Promise<boolean> {
 }
 
 /** Send one buyer template now. Every outcome lands on the lead's timeline as template.<outcome>. */
-export async function sendBuyerTemplate(lead: Lead, kind: TemplateKind): Promise<{ outcome: SendOutcome; error?: string }> {
+/** `to`: another number for this one send (demo: the precall_notice goes to DEMO_CALL_TO with the call). */
+export async function sendBuyerTemplate(lead: Lead, kind: TemplateKind, to = lead.phone): Promise<{ outcome: SendOutcome; error?: string }> {
   const name = templateName[kind]();
   const params = templateParams(kind, lead);
   if (!name || !env.KIPPS_WHATSAPP_AGENT_ID || !kipps.isConfigured()) {
     await prisma.event.create({ data: { leadId: lead.id, type: "template.logged", payload: { kind, params, reason: "template_not_configured" } } });
     return { outcome: "logged" };
   }
-  if (await stoppedOnWhatsApp(lead)) {
+  // The buyer's own STOP only: a demo number saying STOP must not opt the lead out.
+  if (to === lead.phone && (await stoppedOnWhatsApp(lead))) {
     await prisma.event.create({ data: { leadId: lead.id, type: "template.skipped", payload: { kind, template: name, reason: "optout" } } });
     return { outcome: "optout" };
   }
   try {
-    const { messageId } = await kipps.sendTemplate({ to: lead.phone, templateName: name, bodyParams: params });
+    const { messageId } = await kipps.sendTemplate({ to, templateName: name, bodyParams: params });
     // Accepted by Meta, not yet delivered: the worker's delivery check adds template.delivered / .undelivered.
-    await prisma.event.create({ data: { leadId: lead.id, type: "template.sent", payload: { kind, template: name, params, messageId, sentTo: lead.phone } } });
+    await prisma.event.create({ data: { leadId: lead.id, type: "template.sent", payload: { kind, template: name, params, messageId, sentTo: to } } });
     return { outcome: "sent" };
   } catch (err) {
     const message = err instanceof KippsError ? err.message : String(err);
@@ -258,23 +261,34 @@ export async function sendLeadOpener(lead: Lead, now = new Date()): Promise<Open
 
 export type CallOutcome = "started" | "failed" | "not_configured" | "not_callable";
 
+/** DEMO_CALL_TO as E.164, or undefined when unset or not a valid number. */
+export function demoCallTo(): string | undefined {
+  const n = normalizePhone(env.DEMO_CALL_TO);
+  return n.ok ? n.e164 : undefined;
+}
+
 /**
- * The buyer never answered: call with the Kipps voicebot, and once Kipps has accepted the call send the
+ * The buyer never answered (or no rep acked in time, via "rep_no_ack"): call with the Kipps voicebot, and once Kipps has accepted the call send the
  * heads-up (precall_notice), so it lands while the phone rings. A call that never starts sends no notice:
  * the buyer is never told "we're calling you" for nothing. The notice failing never undoes the call.
  * Every outcome lands on the timeline.
  */
 export async function startNoReplyCall(lead: Lead, via: string): Promise<{ outcome: CallOutcome; precall?: SendOutcome; error?: string; status?: number | null }> {
-  if (!lead.consentAt || lead.stage === "OPTOUT" || lead.stage === "JUNK" || lead.isSimulated) return { outcome: "not_callable" };
+  // Demo: the call rings DEMO_CALL_TO (your own phone), so a demo or simulated lead can be called too.
+  const demoTo = demoCallTo();
+  if (lead.stage === "OPTOUT" || lead.stage === "JUNK") return { outcome: "not_callable" };
+  if (!demoTo && (!lead.consentAt || lead.isSimulated)) return { outcome: "not_callable" };
   if (await stoppedOnWhatsApp(lead)) return { outcome: "not_callable" };
   if (!env.KIPPS_VOICEBOT_ID || !kipps.isConfigured()) {
     await prisma.event.create({ data: { leadId: lead.id, type: "call.logged", payload: { via, reason: "voicebot_not_configured" } } });
     return { outcome: "not_configured" };
   }
   try {
-    const call = await kipps.phoneCall(lead.phone);
-    await prisma.event.create({ data: { leadId: lead.id, type: "call.started", payload: { via, response: (call ?? null) as never } } });
-    const precall = (await sendBuyerTemplate(lead, "precall_notice")).outcome;
+    const call = await kipps.phoneCall(demoTo ?? lead.phone);
+    await prisma.event.create({
+      data: { leadId: lead.id, type: "call.started", payload: { via, ...(demoTo ? { demoTo: `…${demoTo.slice(-4)}` } : {}), response: (call ?? null) as never } },
+    });
+    const precall = (await sendBuyerTemplate(lead, "precall_notice", demoTo ?? lead.phone)).outcome;
     return { outcome: "started", precall };
   } catch (err) {
     // Kipps says why in the body (e.g. no calling number on the account): keep it for the timeline.

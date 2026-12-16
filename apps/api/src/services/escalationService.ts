@@ -4,6 +4,7 @@ import { env } from "../env.js";
 import { KippsError, kipps } from "../lib/kipps.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
+import { startNoReplyCall } from "./followUpService.js";
 import { getEscalationMinutes } from "./workspaceSettings.js";
 
 /**
@@ -177,6 +178,35 @@ export async function ackByPhones(repPhone: string, leadPhone?: string): Promise
  * The status flip is a conditional updateMany, so two workers (or two ticks) never send the card twice.
  * A backup rep's own escalation that runs out just stays ESCALATED: the chain stops there.
  */
+/** Within this window a lead gets one "no rep called" voice call, so the backup's timeout does not call again. */
+const NO_ACK_CALL_WINDOW_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * No rep tapped "Call kar liya" in time: the Kipps voicebot calls the buyer, so they are not left waiting.
+ * Once per lead per window; every outcome (started, failed, voicebot not set) lands on the timeline.
+ * A failure here never stops the card moving to the backup rep.
+ */
+async function callBuyerAfterNoAck(leadId: string, now: Date): Promise<void> {
+  try {
+    const already = await prisma.event.findFirst({
+      where: {
+        leadId,
+        type: { in: ["call.started", "call.failed", "call.logged"] },
+        createdAt: { gte: new Date(now.getTime() - NO_ACK_CALL_WINDOW_MS) },
+        payload: { path: ["via"], equals: "rep_no_ack" },
+      },
+      select: { id: true },
+    });
+    if (already) return;
+    const lead = await prisma.lead.findUnique({ where: { id: leadId } });
+    if (!lead) return;
+    const call = await startNoReplyCall(lead, "rep_no_ack");
+    logger.info({ leadId, outcome: call.outcome }, "no rep acked in time: voice call to the buyer");
+  } catch (err) {
+    logger.error({ err, leadId }, "voice call after no rep ack failed");
+  }
+}
+
 export async function escalateDue(now = new Date()): Promise<number> {
   const due = await prisma.escalation.findMany({ where: { status: "PENDING", dueAt: { lt: now } }, include: { rep: true }, take: 50 });
   let moved = 0;
@@ -185,6 +215,7 @@ export async function escalateDue(now = new Date()): Promise<number> {
     if (claimed.count === 0) continue;
     moved++;
     await prisma.event.create({ data: { leadId: esc.leadId, type: "escalation.timeout", payload: { escalationId: esc.id, rep: esc.rep.name } } });
+    await callBuyerAfterNoAck(esc.leadId, now);
 
     const backup = esc.rep.isBackup ? null : await pickRep(true);
     if (!backup || backup.id === esc.repId) continue;

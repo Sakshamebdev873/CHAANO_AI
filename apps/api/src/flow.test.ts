@@ -223,7 +223,7 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
     expect(twice.body.already).toBe(true);
   });
 
-  it("no ack by dueAt: the worker escalates once to the backup rep", async () => {
+  it("no ack by dueAt: the worker escalates once to the backup rep and voice-calls the buyer once", async () => {
     await save(HOT);
     const later = new Date(Date.now() + 16 * 60_000);
 
@@ -236,9 +236,14 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
       ["Bharat", "PENDING"],
     ]);
 
-    // The backup's own timeout ends the chain.
+    // No rep called in time: the voicebot calls the buyer (logged here, no voicebot in tests).
+    const noAckCalls = () => prisma.event.count({ where: { type: { startsWith: "call." }, payload: { path: ["via"], equals: "rep_no_ack" } } });
+    expect(await noAckCalls()).toBe(1);
+
+    // The backup's own timeout ends the chain, and does not call the buyer again.
     expect(await escalateDue(new Date(Date.now() + 40 * 60_000))).toBe(1);
     expect(await prisma.escalation.count()).toBe(2);
+    expect(await noAckCalls()).toBe(1);
   });
 
   it("GET /api/stats/funnel counts the funnel", async () => {

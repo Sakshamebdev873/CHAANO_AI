@@ -41,6 +41,11 @@ const schema = z.object({
   VISIT_REMINDER_HOURS: z.coerce.number().positive().default(24),
   /** Minutes after the opener with no reply from the buyer before the voice call (precall_notice, then the call). */
   NO_REPLY_CALL_MINUTES: z.coerce.number().positive().default(60),
+  /**
+   * Demo only: every voice call (and its precall_notice) goes to this number instead of the buyer's, e.g.
+   * your own phone. Set it in .env, never in code. Unset = call the buyer.
+   */
+  DEMO_CALL_TO: optional,
   /** Hours after a lead turns WARM that the nurture message goes out. */
   NURTURE_DELAY_HOURS: z.coerce.number().positive().default(72),
   /** Demo: every follow-up fires this many minutes after it is planned, whatever the visit date. */
