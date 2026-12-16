@@ -17,6 +17,7 @@
     "storage:check": "tsx src/scripts/storage-check.ts",
     "seed": "tsx src/scripts/seed.ts",
     "simulate": "tsx src/scripts/simulate.ts",
+    "agreement": "tsx src/scripts/agreement.ts",
     "demo:reset": "tsx src/scripts/demo-reset.ts"
   },
   "dependencies": {

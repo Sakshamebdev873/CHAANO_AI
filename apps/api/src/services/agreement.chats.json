@@ -1,0 +1,590 @@
+{
+  "hot_slot": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights, Wakad, Pune. Are you looking for a 2 BHK or 3 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Hi, I am looking for a 3 BHK in Wakad."
+    },
+    {
+      "from": "Riya",
+      "text": "Great choice! Our 3 BHKs range from 1,050 to 1,150 sq ft and are priced between Rs 98 lakh to 1.18 crore. What is your approx budget?"
+    },
+    {
+      "from": "Buyer",
+      "text": "My budget is about 1 crore."
+    },
+    {
+      "from": "Riya",
+      "text": "Got it. When are you planning to buy the property?"
+    },
+    {
+      "from": "Buyer",
+      "text": "I want to buy within 2 months. Will be paying from own funds and I take decisions alone."
+    },
+    {
+      "from": "Riya",
+      "text": "Perfect. Would you like to schedule a site visit? We have slots available on Saturday and Sunday at 11am, 12:30pm, 4pm, and 5:30pm."
+    },
+    {
+      "from": "Buyer",
+      "text": "Let's book a site visit for Saturday 11am."
+    },
+    {
+      "from": "Riya",
+      "text": "Done! Your site visit is booked for this Saturday at 11am at Demo Heights, Wakad. See you there!"
+    }
+  ],
+  "hot_score": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights, Wakad, Pune. Are you looking for a 2 BHK or 3 BHK flat?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Hi, we are moving to Pune for a new job at Hinjewadi. Looking for a 2 BHK near Hinjewadi."
+    },
+    {
+      "from": "Riya",
+      "text": "Great! What is your budget range for the 2 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "My budget is around 85 lakh. Also fine with under-construction."
+    },
+    {
+      "from": "Riya",
+      "text": "Got it. When are you planning to buy the property?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Want to buy next month. Home loan is already pre-approved."
+    },
+    {
+      "from": "Riya",
+      "text": "That's wonderful. Would you like to schedule a site visit? We have slots on Saturday and Sunday."
+    },
+    {
+      "from": "Buyer",
+      "text": "Wife and I will visit together soon, but let me confirm the exact time later."
+    }
+  ],
+  "family_slot": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights in Wakad, Pune. Are you looking for a 2 BHK or 3 BHK flat?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Looking for 3 BHK."
+    },
+    {
+      "from": "Riya",
+      "text": "Great choice! Our 3 BHKs range from 1,050 to 1,150 sq ft, priced between Rs 98 lakh and 1.18 crore. What is your approx budget?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Budget is 1.1 crore."
+    },
+    {
+      "from": "Riya",
+      "text": "Understood. When are you planning to buy the property?"
+    },
+    {
+      "from": "Buyer",
+      "text": "In 3 months."
+    },
+    {
+      "from": "Riya",
+      "text": "Awesome. We have site visits available on Saturday and Sunday at 11 am, 12:30 pm, 4 pm, and 5:30 pm. Which slot works for you?"
+    },
+    {
+      "from": "Buyer",
+      "text": "wife se puchna padega"
+    },
+    {
+      "from": "Buyer",
+      "text": "Both will come together on Sunday 4pm for the site visit."
+    }
+  ],
+  "family_pending": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights, Wakad, Pune. Are you looking for a 2 BHK or 3 BHK flat?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Hi, I am looking for a 3 BHK in Wakad."
+    },
+    {
+      "from": "Riya",
+      "text": "Great choice! Our 3 BHK ranges from 1,050 to 1,150 sq ft, priced between 98 lakh and 1.18 crore. What is your budget?"
+    },
+    {
+      "from": "Buyer",
+      "text": "My budget is around 95 lakh. Also checking loan eligibility with the bank."
+    },
+    {
+      "from": "Riya",
+      "text": "Got it. When are you planning to buy your new home?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Within 3 months."
+    },
+    {
+      "from": "Riya",
+      "text": "We have site visits available this Saturday and Sunday at 11am, 12:30pm, 4pm, and 5:30pm. Which slot works for you?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Wife will decide and I will confirm a visit after talking to her."
+    }
+  ],
+  "warm_6m": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights in Wakad, Pune. Main Riya hoon. Aapko 2 BHK chahiye ya 3 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Hi, mujhe 2 BHK chahiye."
+    },
+    {
+      "from": "Riya",
+      "text": "Great choice. 2 BHK ka budget approx 72 to 85 lakhs hai. Aapka kitna budget plan hai?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Mera budget 80 lakh tak ka hai."
+    },
+    {
+      "from": "Riya",
+      "text": "Understood. Demo Heights ki possession December 2028 me hai. Aap kab tak buy karne ka soch rahe ho?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Main lagbhag 6 mahine me buy karunga. Loan lunga aur abhi eligibility check kar raha hu."
+    },
+    {
+      "from": "Riya",
+      "text": "Sahi hai. Financing me hum help kar sakte hain. Decision aapko akkele hi lena hai kya final?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Haan, main akela hi decide karunga."
+    },
+    {
+      "from": "Riya",
+      "text": "Okay got it. Weekend pe hamari site visits hoti hain Saturday ya Sunday - 11am, 12:30pm, 4pm ya 5:30pm. Aap kaunsa slot book karoge?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Abhi koi visit plan nahi hai mera."
+    }
+  ],
+  "strong_but_5m": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights in Wakad, Pune. Are you looking for a 2 BHK or 3 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Hi, getting married next year so looking for a 3 BHK in Wakad."
+    },
+    {
+      "from": "Riya",
+      "text": "Great! What is your budget range for this property?"
+    },
+    {
+      "from": "Buyer",
+      "text": "My budget is around 1.1 crore, using own funds."
+    },
+    {
+      "from": "Riya",
+      "text": "Got it. When are you planning to finalize and buy?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Plan to buy in about 5 months."
+    },
+    {
+      "from": "Riya",
+      "text": "Okay perfect. We have site visits available on Saturdays and Sundays. Which weekend slot works best for you?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Will visit some weekend, no slot yet."
+    }
+  ],
+  "budget_far": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights, Wakad. I'm Riya. Looking for 2 BHK or 3 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Hi, looking for a 2 BHK in Wakad. Kuch hai kya 45 lakh budget me?"
+    },
+    {
+      "from": "Riya",
+      "text": "Our 2 BHKs range from Rs 72 to 85 lakh. What is your exact budget for this purchase?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Mera budget to 45 lakh hi hai yaar. Loan dekhna padega eligibility ke liye."
+    },
+    {
+      "from": "Riya",
+      "text": "Got it. When are you planning to buy the flat?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Within 2 months lena hai. Me khud hi final karunga."
+    },
+    {
+      "from": "Riya",
+      "text": "Okay. Would you like to schedule a site visit on Saturday or Sunday at 11am, 12:30pm, 4pm, or 5:30pm?"
+    }
+  ],
+  "budget_above": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights, Wakad. I'm Riya. Looking for 2 BHK or 3 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Hi, I want a 3 BHK in Wakad"
+    },
+    {
+      "from": "Riya",
+      "text": "Great choice! What is your budget range for the 3 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "My budget is 1.5 crore"
+    },
+    {
+      "from": "Riya",
+      "text": "Got it. By when are you planning to buy this property?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Want to buy this month"
+    },
+    {
+      "from": "Riya",
+      "text": "Awesome. Would you like to schedule a site visit? We have slots on Saturday and Sunday at 11am, 12:30pm, 4pm, and 5:30pm."
+    },
+    {
+      "from": "Buyer",
+      "text": "Will visit soon, no slot yet."
+    }
+  ],
+  "browsing": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights, Wakad. Main Riya hoon. Looking for a 2 BHK or 3 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "2 BHK"
+    },
+    {
+      "from": "Riya",
+      "text": "Great! What is your budget range for the 2 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "price?"
+    },
+    {
+      "from": "Riya",
+      "text": "For our 2 BHK (750-820 sq ft), the price is Rs 72 to 85 lakh. When are you planning to buy?"
+    },
+    {
+      "from": "Buyer",
+      "text": "ok"
+    },
+    {
+      "from": "Riya",
+      "text": "Alright. Would you like to schedule a site visit this weekend? Slots available are Sat/Sun at 11am, 12:30pm, 4pm, or 5:30pm."
+    },
+    {
+      "from": "Buyer",
+      "text": "bas price dekh raha tha"
+    }
+  ],
+  "cold_far": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights, Wakad. Main Riya hoon. Looking for 2 BHK or 3 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Hi, 2 BHK chahiye investment ke liye."
+    },
+    {
+      "from": "Riya",
+      "text": "Great choice! Hamare 2 BHKs 72 to 85 lakhs ke range mein hain. What is your approx budget?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Budget 75 lakh tak hai."
+    }
+  ],
+  "broker": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights in Wakad, Pune. Main Riya hoon. Aapko 2 BHK chahiye ya 3 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Actually main property dealer / channel partner hoon. Mere kuch clients ke liye requirements hain."
+    },
+    {
+      "from": "Riya",
+      "text": "Okay sir, samajh gayi. Aapke clients ke liye aapko 2 BHK chahiye ya 3 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Dono type ki requirement aa sakti hai clients se. Pehle ye batao brokerage kya offer kar rahe ho channel partners ko?"
+    },
+    {
+      "from": "Riya",
+      "text": "Brokerage details meeting me discuss ho jayengi sir. Filhal aapka budget range kya chal raha hai clients ke liye?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Budget clients ke hisaab se hoga, but main inventory details aur available units dekhna chahta hoon unhe dikhane ke liye."
+    }
+  ],
+  "rent": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights in Wakad, Pune. Are you looking for a 2 BHK or 3 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Are you guys giving 2 BHK on rent? My budget is 25,000 a month."
+    },
+    {
+      "from": "Riya",
+      "text": "Ah, Demo Heights is strictly for sale only, we don't have rental options. But just in case you are considering buying, what is your budget?"
+    },
+    {
+      "from": "Buyer",
+      "text": "No no, only rent yaar. I need to move next month."
+    }
+  ],
+  "other_city": [
+    {
+      "from": "Riya",
+      "text": "Hi! Thanks for your interest in Demo Heights, Wakad, Pune. Are you looking for a 2 BHK or 3 BHK flat?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Hi, actually I am looking for a 2 BHK in Nagpur, not Pune. Does your builder have any project in Nagpur?"
+    }
+  ],
+  "optout": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights in Wakad, Pune. Are you looking for a 2 BHK or 3 BHK flat?"
+    },
+    {
+      "from": "Buyer",
+      "text": "STOP, message mat karo"
+    }
+  ],
+  "nri_walkthrough": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights, Wakad. I'm Riya. Looking for a 2 BHK or 3 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Hi, looking for a 3 BHK for my family."
+    },
+    {
+      "from": "Riya",
+      "text": "Great choice. What is your budget for the 3 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "My budget is around 1.1 crore."
+    },
+    {
+      "from": "Riya",
+      "text": "Got it. When are you planning to finalize the purchase?"
+    },
+    {
+      "from": "Buyer",
+      "text": "I want to close it in 4 months using my own funds."
+    },
+    {
+      "from": "Riya",
+      "text": "Wonderful. Since you are an NRI, we can arrange a live WhatsApp video walkthrough for you. Would this weekend work?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Yes, let's do Saturday at 7pm."
+    }
+  ],
+  "for_parents": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights, Wakad. I'm Riya. Are you looking for a 2 BHK or 3 BHK flat here?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Looking for a 2 BHK for my parents."
+    },
+    {
+      "from": "Riya",
+      "text": "Got it, 2 BHK is a great choice! What is your approximate budget for this?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Budget is around 90 lakh, paying from own funds."
+    },
+    {
+      "from": "Riya",
+      "text": "Thanks! When are you planning to buy the property?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Maybe in a year. Parents will take the final call though."
+    },
+    {
+      "from": "Riya",
+      "text": "Understood. Would you like to schedule a site visit on Saturday or Sunday at 11am, 12:30pm, 4pm, or 5:30pm?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Will check with parents first and let you know."
+    }
+  ],
+  "ready_to_move": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights, Wakad, Pune. Are you looking for a 2 BHK or 3 BHK flat?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Looking for 2 BHK"
+    },
+    {
+      "from": "Riya",
+      "text": "Great! Our 2 BHK is 750-820 sq ft, priced between 72-85 lakh. What is your budget?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Budget is 85 lakh, using own funds."
+    },
+    {
+      "from": "Riya",
+      "text": "Got it. When are you planning to buy and shift into your new home?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Need to shift within a month."
+    },
+    {
+      "from": "Riya",
+      "text": "Demo Heights is under construction with possession in December 2028. Would you like to schedule a site visit on Saturday or Sunday (11am, 12:30pm, 4pm, or 5:30pm)?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Project possession is Dec 2028? That is way too late, I need to shift within a month."
+    }
+  ],
+  "wants_4bhk": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights in Wakad, Pune. Main Riya hoon. Aapko 2 BHK chahiye ya 3 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Mujhe 4 BHK chahiye Wakad me."
+    },
+    {
+      "from": "Riya",
+      "text": "Achha, hamare project me sirf 2 aur 3 BHK available hain. Kya aap 3 BHK dekhna chahenge?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Nahi yaar, specifically 4 BHK hi chahiye."
+    }
+  ],
+  "investor_slot": [
+    {
+      "from": "Riya",
+      "text": "Hi! Welcome to Demo Heights in Wakad, Pune. Are you looking for a 2 BHK or 3 BHK flat?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Looking for a 2 BHK here, mostly for rental income."
+    },
+    {
+      "from": "Riya",
+      "text": "Great choice! Our 2 BHK ranges from 750–820 sq ft, priced between Rs 72–85 lakh. What is your exact budget?"
+    },
+    {
+      "from": "Buyer",
+      "text": "My budget is around 80 lakh."
+    },
+    {
+      "from": "Riya",
+      "text": "Got it. When are you planning to buy this property?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Within next 3 months, using my own funds. I take decisions alone."
+    },
+    {
+      "from": "Riya",
+      "text": "Perfect. Would you like to schedule a site visit? We have slots on Saturday and Sunday at 11am, 12:30pm, 4pm, and 5:30pm."
+    },
+    {
+      "from": "Buyer",
+      "text": "Sunday at 12:30pm works for me."
+    }
+  ],
+  "slow_reply": [
+    {
+      "from": "Riya",
+      "text": "Hi! Thanks for showing interest in Demo Heights, Wakad. Are you looking for a 2 BHK or 3 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Hi, wese toh 2 din ho gaye msg karke mujhe, but chalega. I am looking for a 3 BHK."
+    },
+    {
+      "from": "Riya",
+      "text": "Great choice! What is your approximate budget for the 3 BHK?"
+    },
+    {
+      "from": "Buyer",
+      "text": "My budget is around 1 crore."
+    },
+    {
+      "from": "Riya",
+      "text": "Got it. By when are you planning to buy the property?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Planning to buy within 3 months. Loan bhi pre-approved hai."
+    },
+    {
+      "from": "Riya",
+      "text": "That's helpful. Would you like to schedule a site visit or a WhatsApp video walkthrough?"
+    },
+    {
+      "from": "Buyer",
+      "text": "Visit ka abhi kuch decide nahi kiya, wife bhi final decide karegi saath mein."
+    }
+  ]
+}

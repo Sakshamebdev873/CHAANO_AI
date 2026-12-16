@@ -60,7 +60,8 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
     stage: result.stage,
     ...dates,
     ...(family ? { family_link: family.url } : {}),
-    next: nextStep(result.tier, dates, family?.message),
+    ...(result.openQuestion ? { open_question: result.openQuestion } : {}),
+    next: nextStep(result.tier, dates, family?.message, result.openQuestion),
   });
 });
 
@@ -68,9 +69,20 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
  * What the agent should do next, as plain steps. Tool calls are named with their exact values, because the
  * agent tends to say "invite bhej diya" without calling the function at all.
  */
-export function nextStep(tier: string, dates: { visit_date?: string; visit_time?: string }, familyMessage?: string): string {
+export function nextStep(
+  tier: string,
+  dates: { visit_date?: string; visit_time?: string },
+  familyMessage?: string,
+  openQuestion?: "noted" | "already_noted",
+): string {
   if (tier === "JUNK") return "junk: thank them politely and close the chat";
   const steps: string[] = [];
+  // A question the knowledge base can't answer is noted for the expert, not handed off: the chat goes on.
+  if (openQuestion) {
+    steps.push(
+      'open question noted for the expert: say "Yeh main hamare expert se confirm karwa ke bataati hoon." Do NOT hand off and do NOT call notify_handoff or assign_to_human_agent for this. Then go on with the next qualification question.',
+    );
+  }
   if (tier === "HOT") steps.push('hot: say "Bahut badhiya! Hamare property expert 15 minute ke andar aapko call karenge."');
   if (familyMessage) {
     steps.push(`family decides too: send the buyer exactly this message, word for word, with the link, then wait for their reply: ${JSON.stringify(familyMessage)}`);

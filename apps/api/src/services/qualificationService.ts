@@ -5,6 +5,7 @@ import {
   type Tier,
   normalizePhone,
   parseTimeline,
+  questionKey,
   scoreLead,
   signalsFromQualification,
   whyHot,
@@ -25,6 +26,8 @@ export interface SaveResult {
   stage: Stage;
   whyHot: string;
   kippsTier: Tier | null;
+  /** The save carried a question the agent could not answer: noted for the expert, or already noted. */
+  openQuestion?: "noted" | "already_noted";
 }
 
 /** Kipps Lead Qualification labels → our tiers. */
@@ -173,6 +176,7 @@ async function scoreAndPersist(
   const { stage, kept } = settleStage(lead.stage, nextStage(lead, result, Boolean(visitText), optout));
   const theirs = kippsTier(q.lead_status);
   const timeline = parseTimeline(q.timeline);
+  const openQuestion = q.open_question ? await isNewOpenQuestion(lead.id, q.open_question) : undefined;
 
   const update: Prisma.LeadUpdateInput = {
     // Kept at a later stage: the tier, score and reason that put it there stay too.
@@ -226,6 +230,10 @@ async function scoreAndPersist(
         },
       }),
     ]);
+    // Not a handoff: the expert answers it later, the chat goes on. Shown on the lead page and the rep card.
+    if (openQuestion) {
+      await prisma.event.create({ data: { leadId: lead.id, type: "qual.open_question", payload: { question: q.open_question, source } } });
+    }
     return updated;
   })();
   const persisted = written.then(async (updated) => {
@@ -239,5 +247,13 @@ async function scoreAndPersist(
   const shown = kept
     ? { tier: lead.tier ?? result.tier, score: lead.leadScore ?? result.score, whyHot: lead.whyHot ?? why }
     : { tier: result.tier, score: result.score, whyHot: why };
-  return { result: { leadId: lead.id, created, ...shown, stage, kippsTier: theirs }, persisted };
+  const noted = q.open_question ? { openQuestion: openQuestion ? ("noted" as const) : ("already_noted" as const) } : {};
+  return { result: { leadId: lead.id, created, ...shown, stage, kippsTier: theirs, ...noted }, persisted };
+}
+
+/** False when this lead already has the same open question (the agent often repeats a save). */
+async function isNewOpenQuestion(leadId: string, question: string): Promise<boolean> {
+  const key = questionKey(question);
+  const earlier = await prisma.event.findMany({ where: { leadId, type: "qual.open_question" }, select: { payload: true }, take: 50 });
+  return !earlier.some((e) => questionKey(String((e.payload as { question?: unknown } | null)?.question ?? "")) === key);
 }

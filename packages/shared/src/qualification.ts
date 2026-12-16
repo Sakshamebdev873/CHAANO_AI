@@ -82,6 +82,11 @@ export const qualificationPayloadSchema = z
     rents_nearby: flag,
     /** Anything else the lead said that matters ("main broker hoon", "rent pe chahiye"). */
     notes: text,
+    /**
+     * A question the agent could not answer from the Knowledge Base ("photos bhejo", "kaunsa floor khali hai").
+     * Noted for the expert; the chat goes on. Not a handoff.
+     */
+    open_question: text.transform((s) => s?.slice(0, 300)),
     /** broker / rent / commercial / other_city / student / job_seeker / competitor / optout */
     disqualifier: text,
     /** Questions the lead actually answered. */
@@ -138,4 +143,15 @@ export function signalsFromQualification(
 /** When the agent does not count, every answered rubric question counts as one. */
 function countAnswers(q: QualificationPayload): number {
   return [q.budget, q.bhk, q.timeline, q.purpose, q.loan_status, q.decision_maker, q.possession, q.visit_slot ?? q.visit_intent].filter(Boolean).length;
+}
+
+/**
+ * Two open questions are the same if they match after case, spacing and punctuation are ignored, so
+ * "Photos bhejo?" and "photos  bhejo" are noted once.
+ */
+export function questionKey(question: string): string {
+  return question
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+    .trim();
 }

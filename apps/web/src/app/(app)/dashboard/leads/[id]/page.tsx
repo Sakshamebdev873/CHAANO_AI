@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { JUNK_TEXT, TierBadge } from "@/components/lead-labels";
 import { MarkCalledButton } from "@/components/mark-called-button";
 import { STAGE_LABEL, formatPhone } from "@/lib/api";
-import { EVENT_TEXT, eventDetail, type LeadDetail, when } from "@/lib/lead-detail";
+import { EVENT_TEXT, eventDetail, type LeadDetail, openQuestions, when } from "@/lib/lead-detail";
 import { serverApi } from "@/lib/server-api";
 import { requireSession } from "@/lib/session";
 
@@ -39,6 +39,7 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
   const isJunk = lead.tier === "JUNK" || lead.stage === "JUNK";
   const junkText = lead.junkReason ? (JUNK_TEXT[lead.junkReason] ?? lead.junkReason) : null;
   const why = isJunk ? (junkText ?? lead.whyHot) : (lead.whyHot ?? junkText);
+  const questions = openQuestions(lead.events);
 
   // Only rows that have a value: an empty field is left out, not shown as "–".
   const details = (
@@ -121,6 +122,27 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
             <div className="dash-c-b">
               <p className={`dash-quote text-[14.5px] ${isJunk ? "junk" : ""}`}>{why}</p>
             </div>
+          </section>
+        ) : null}
+
+        {questions.length ? (
+          <section className="dash-c dash-in" aria-labelledby="oq-t">
+            <div className="dash-c-h">
+              <h2 id="oq-t" className="dash-h2">
+                Open questions
+              </h2>
+              <span className="dash-note">Not in the knowledge base: answer these on the call</span>
+            </div>
+            <table className="dash-tb">
+              <tbody>
+                {questions.map((q) => (
+                  <tr key={q.id}>
+                    <td>{q.question}</td>
+                    <td className="nw r w-[170px] font-mono text-[12px] text-faint">{when.format(new Date(q.at))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </section>
         ) : null}
 

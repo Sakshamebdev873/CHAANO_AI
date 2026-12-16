@@ -46,17 +46,36 @@ async function pickRep(backup: boolean): Promise<Rep | null> {
   return prisma.rep.findFirst({ where: { isBackup: backup }, orderBy: { name: "asc" } });
 }
 
+/** The newest question the agent could not answer for this lead (`qual.open_question`), if any. */
+export async function latestOpenQuestion(leadId: string): Promise<string | undefined> {
+  const e = await prisma.event.findFirst({ where: { leadId, type: "qual.open_question" }, orderBy: { createdAt: "desc" }, select: { payload: true } });
+  const question = (e?.payload as { question?: unknown } | null | undefined)?.question;
+  return typeof question === "string" && question.trim() ? question.trim() : undefined;
+}
+
+/**
+ * The card's "why" line with the buyer's open question after it, so the rep can answer it on the call.
+ * Same template variable, no new one: the approved template keeps its 5 variables. WhatsApp refuses
+ * newlines in a variable, so it stays one line, and the question is cut to keep the line short.
+ */
+export function withQuestion(why: string, question: string | undefined): string {
+  if (!question) return why;
+  const q = question.replace(/\s+/g, " ").trim();
+  return `${why} · Asked: ${q.length > 120 ? `${q.slice(0, 119)}…` : q}`;
+}
+
 /**
  * Send the hot-buyer card to a rep. Needs the WhatsApp agent and an approved card template;
  * until then the card is written to the Event log (the dashboard shows it) and nothing is sent.
  */
 async function sendCard(esc: Escalation & { rep: Rep; lead: Lead }, whyOverride?: string): Promise<void> {
   const { lead, rep } = esc;
+  const question = await latestOpenQuestion(lead.id);
   const card = {
     to: rep.name,
     lead: lead.firstName ?? "Buyer",
     phone: lead.phone,
-    why: whyOverride ?? lead.whyHot ?? `Score ${lead.leadScore ?? "?"}`,
+    why: withQuestion(whyOverride ?? lead.whyHot ?? `Score ${lead.leadScore ?? "?"}`, question),
     visit: lead.visitSlotText ?? "not booked yet",
     call: `tel:${lead.phone}`,
     ack: ackUrl(esc.id),

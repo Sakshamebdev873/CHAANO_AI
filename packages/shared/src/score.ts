@@ -225,8 +225,27 @@ const DQ_TEXT: Record<Disqualifier, string> = {
 };
 
 /**
- * The Router chain, in order: junk → no reply → visit booked → score ≥ 76 with timeline ≤ 3 months
- * and budget in band → ≥ 40 → cold. A 76+ lead that misses the timeline or budget check is WARM.
+ * Hard mismatches: things the project on sale can't offer this buyer, however keen they are.
+ * Budget far below the band (more than 15% under the cheapest unit), ready-to-move wanted from an
+ * under-construction project, or a BHK the project doesn't have. Found by the Gemini agreement check
+ * (16 Dec): the rubric gave these WARM, a sales manager would call them cold for this project.
+ */
+export function projectMismatch(s: LeadSignals, project: ProjectProfile = DEMO_PROJECT): string[] {
+  const out: string[] = [];
+  if (budgetFit(s.budgetInr, project) === "far" && s.budgetInr) {
+    out.push(`budget ${lakhs(s.budgetInr)}, cheapest unit ${lakhs(project.budgetMinInr)}`);
+  }
+  if (s.possessionPref === "ready" && project.possession === "under_construction") out.push("wants ready-to-move, project is under construction");
+  const bhk = s.bhk?.match(/\d+/)?.[0];
+  if (bhk && !project.bhks.includes(bhk)) out.push(`wants ${bhk} BHK, project has ${project.bhks.join("/")} BHK`);
+  return out;
+}
+
+/**
+ * The Router chain, in order: junk → no reply → visit booked → project mismatch (cold) → score ≥ 76
+ * with timeline ≤ 3 months and budget in band → ≥ 40 → cold. A 76+ lead that misses the timeline or
+ * budget check is WARM. A booked visit stays HOT even with a mismatch: the buyer is flexible, and the
+ * rep sees the mismatch on the card.
  */
 export function tierFor(input: {
   score: number;
@@ -235,10 +254,16 @@ export function tierFor(input: {
   visitSlot?: string | null;
   disqualifier?: Disqualifier;
   replied?: boolean;
+  /** From projectMismatch(). */
+  mismatch?: string[];
 }): { tier: Tier; reasons: string[] } {
   if (input.disqualifier) return { tier: "JUNK", reasons: [DQ_TEXT[input.disqualifier]] };
   if (input.replied === false) return { tier: "UNKNOWN", reasons: ["no reply yet: voice call next"] };
-  if (input.visitSlot) return { tier: "HOT", reasons: [`site visit booked: ${input.visitSlot}`, `score ${input.score}`] };
+  const mismatch = input.mismatch ?? [];
+  if (input.visitSlot) {
+    return { tier: "HOT", reasons: [`site visit booked: ${input.visitSlot}`, `score ${input.score}`, ...mismatch.map((m) => `check: ${m}`)] };
+  }
+  if (mismatch.length) return { tier: "COLD", reasons: [`project mismatch: ${mismatch.join("; ")}`, `score ${input.score}`] };
 
   const soon = typeof input.timeline === "number" && input.timeline <= 3;
   if (input.score >= HOT_MIN && soon && input.budgetFit === "in_band") {
@@ -255,7 +280,7 @@ export function tierFor(input: {
 export function scoreLead(s: LeadSignals, project: ProjectProfile = DEMO_PROJECT): ScoreResult {
   const { signals, fit } = scoreSignals(s, project);
   const score = signals.reduce((n, x) => n + x.points, 0);
-  const { tier, reasons } = tierFor({ ...s, score, budgetFit: fit });
+  const { tier, reasons } = tierFor({ ...s, score, budgetFit: fit, mismatch: projectMismatch(s, project) });
   return { score, tier, budgetFit: fit, signals, reasons };
 }
 

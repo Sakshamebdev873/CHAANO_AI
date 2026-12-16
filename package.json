@@ -9,6 +9,7 @@
     "dev:api": "pnpm --filter @chhaano/api dev",
     "dev:web": "pnpm --filter @chhaano/web dev",
     "simulate": "pnpm --filter @chhaano/api simulate",
+    "agreement": "pnpm --filter @chhaano/api agreement",
     "seed": "pnpm --filter @chhaano/api seed",
     "demo:reset": "pnpm --filter @chhaano/api demo:reset",
     "kipps:setup": "pnpm --filter @chhaano/api kipps:setup",

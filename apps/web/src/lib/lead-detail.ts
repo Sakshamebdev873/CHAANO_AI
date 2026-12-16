@@ -51,6 +51,7 @@ export const EVENT_TEXT: Record<string, string> = {
   "kipps.workflow.failed": "Kipps workflow push failed",
   "kipps.skipped": "Not sent to Kipps",
   "qual.saved": "WhatsApp agent saved the answers",
+  "qual.open_question": "Buyer asked something the agent couldn't answer: noted for the expert",
   "escalation.opened": "Card for the rep, timer started",
   "human.handoff": "Agent handed the chat to a person",
   "escalation.no_rep": "Hot, but no rep is set up",
@@ -82,6 +83,7 @@ export const EVENT_TEXT: Record<string, string> = {
 export function eventDetail(e: LeadDetail["events"][number]): string {
   const p = e.payload;
   if (e.type === "qual.saved") return `${p.source === "FAMILY_PAGE" ? "from the family page · " : ""}${p.tier} · score ${p.score}${p.kippsTier ? ` · Kipps said ${p.kippsTier}` : ""}`;
+  if (e.type === "qual.open_question") return String(p.question ?? "");
   if (e.type === "family.opened") return Number(p.count) > 1 ? `opened ${Number(p.count)} times` : "";
   if ((e.type === "family.visit_booked" || e.type === "family.joined") && p.slot) return String(p.slot);
   if (e.type === "lead.merged") return `enquiry #${p.enquiryCount} from ${(p.sources as string[] | undefined)?.join(", ")}`;
@@ -101,4 +103,15 @@ export function eventDetail(e: LeadDetail["events"][number]): string {
   if (e.type === "call.failed") return [p.body ?? p.message, p.via].filter(Boolean).map(String).join(" · ");
   if (e.type.endsWith(".failed") && p.message) return String(p.message);
   return "";
+}
+
+/**
+ * Questions the WhatsApp agent couldn't answer from the knowledge base ("photos bhejo", "kaunsa floor khali hai"),
+ * newest first. The expert answers them on the call; the chat went on without a handoff.
+ */
+export function openQuestions(events: LeadDetail["events"]): { id: string; question: string; at: string }[] {
+  return events
+    .filter((e) => e.type === "qual.open_question" && typeof e.payload?.question === "string" && e.payload.question.trim())
+    .map((e) => ({ id: e.id, question: String(e.payload.question).trim(), at: e.createdAt }))
+    .sort((a, b) => b.at.localeCompare(a.at));
 }

@@ -191,6 +191,20 @@ describe("Riya's handoff line", () => {
     expect(mod.isHandoffLine("Hamare expert jaldi isi chat mein reply karenge.")).toBe(false);
   });
 
+  it("the open-question line is not a handoff, and the questions that lead to it don't ask for a person", () => {
+    for (const line of [
+      "Yeh main hamare expert se confirm karwa ke bataati hoon.",
+      "Yeh main hamare expert se confirm karwa ke bataati hoon. Aapko 2 BHK chahiye ya 3 BHK?",
+      "Main confirm karke bataati hoon",
+      "यह मैं हमारे expert से confirm करवा के बताती हूँ।",
+    ]) {
+      expect(mod.isHandoffLine(line), line).toBe(false);
+    }
+    for (const ask of ["Photos bhejo", "brochure aur floor plan bhej do", "kaunsa floor khali hai?", "80L pe EMI kitni banegi?", "builder ke pehle projects kaunse hain?"]) {
+      expect(mod.asksForPerson(ask), ask).toBe(false);
+    }
+  });
+
   it("asksForPerson: the buyer wants a human, in Hinglish, English or Hindi; not a refusal or a question about the bot", () => {
     for (const ask of [
       "Mujhe kisi insaan se baat karni hai",
