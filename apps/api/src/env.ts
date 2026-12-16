@@ -57,6 +57,8 @@ const schema = z.object({
   FOLLOWUP_DEMO_MINUTES: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.coerce.number().positive().optional()),
   /** The project the broker is selling, as the templates quote it. Defaults are the demo placeholders. */
   PROJECT_NAME: z.string().trim().min(1).default("Demo Heights"),
+  /** The project's area, as lead_opener quotes it after the name: "Demo Heights, Wakad". */
+  PROJECT_LOCALITY: z.string().trim().min(1).default("Wakad"),
   PROJECT_ADDRESS: z.string().trim().min(1).default("Survey No. 12, Wakad, Pune 411057"),
   PROJECT_RERA: z.string().trim().min(1).default("P52100000000"),
   PROJECT_MAP_URL: z.string().trim().min(1).default("https://maps.google.com/?q=Wakad"),

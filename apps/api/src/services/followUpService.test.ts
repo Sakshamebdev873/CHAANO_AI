@@ -91,12 +91,11 @@ describe("templateParams", () => {
     expect(mod.templateParams("warm_nurture", { ...lead, bhk: null, firstName: null })).toEqual(["ji", "Demo Heights", "10:80:10 plan", "Dec 2028", "P52100000000"]);
   });
 
-  it("lead_opener: name, what they enquired about", () => {
-    expect(mod.templateParams("lead_opener", lead)).toEqual(["Rahul", "Demo Heights"]);
-    expect(mod.templateParams("lead_opener", { ...lead, project: "Skyline Towers", location: "Baner" })).toEqual(["Rahul", "Skyline Towers, Baner"]);
-    expect(mod.templateParams("lead_opener", { ...lead, location: "Wakad" })).toEqual(["Rahul", "Demo Heights, Wakad"]);
-    expect(mod.templateParams("lead_opener", { ...lead, project: "Demo Heights Wakad", location: "wakad" })[1]).toBe("Demo Heights Wakad");
-    expect(mod.templateParams("lead_opener", { ...lead, firstName: " ", project: null, location: null })).toEqual(["ji", "Demo Heights"]);
+  it("lead_opener: name, and always our project with its locality", () => {
+    expect(mod.templateParams("lead_opener", lead)).toEqual(["Rahul", "Demo Heights, Wakad"]);
+    // The agent only knows Demo Heights, so another project or the buyer's own area never reaches the opener.
+    expect(mod.templateParams("lead_opener", { ...lead, project: "Skyline Towers", location: "Baner" })).toEqual(["Rahul", "Demo Heights, Wakad"]);
+    expect(mod.templateParams("lead_opener", { ...lead, firstName: " ", project: null, location: null })).toEqual(["ji", "Demo Heights, Wakad"]);
   });
 
   it("precall_notice: name, project", () => {

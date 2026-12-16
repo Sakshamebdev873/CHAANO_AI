@@ -1,4 +1,5 @@
 import "server-only";
+import { io } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { SESSION_COOKIE, SESSION_TTL_SECONDS, type SessionUser, sessionSecret, signSession, verifySessionToken } from "./session-token";
@@ -20,6 +21,9 @@ export async function deleteSession(): Promise<void> {
 }
 
 export async function getSessionUser(): Promise<SessionUser | null> {
+  // The expiry check reads the clock (Date.now()); io() marks this as request-time work, so no page
+  // that checks the session fails with "unstable value Date.now() while prerendering".
+  await io();
   return verifySessionToken((await cookies()).get(SESSION_COOKIE)?.value, sessionSecret());
 }
 

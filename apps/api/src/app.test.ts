@@ -40,7 +40,7 @@ describe.skipIf(!run)("api (db)", () => {
     const lead = await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812345678" }, include: { enquiries: true } });
     expect(lead.sources).toEqual(["99acres", "magicbricks"]);
     expect(lead.firstName).toBe("Rahul");
-    expect(lead.project).toBe("Skyline");
+    expect(lead.project).toBe("Demo Heights"); // always our one project; "Skyline" stays in the enquiry's raw row
     expect(lead.enquiries).toHaveLength(2);
   });
 

@@ -137,11 +137,12 @@ const timeText = (d: Date) => istTime.format(d).toUpperCase();
 
 const bhkText = (bhk: string | null) => (!bhk ? null : /bhk/i.test(bhk) ? bhk.replace(/\s*bhk/i, " BHK").trim() : `${bhk} BHK`);
 
-/** What the buyer enquired about, as lead_opener's {{2}} quotes it: "Demo Heights, Wakad". */
-function enquiryAbout(lead: Partial<Pick<Lead, "project" | "location">>): string {
-  const project = lead.project?.trim() || env.PROJECT_NAME;
-  const location = lead.location?.trim();
-  return location && !project.toLowerCase().includes(location.toLowerCase()) ? `${project}, ${location}` : project;
+/**
+ * What lead_opener's {{2}} quotes: always our project and its locality ("Demo Heights, Wakad"). The template's
+ * fixed text and the agent only know PROJECT_NAME, and the buyer's own project or area would contradict them.
+ */
+function enquiryAbout(): string {
+  return `${env.PROJECT_NAME}, ${env.PROJECT_LOCALITY}`;
 }
 
 /** Body parameters in the order the approved templates number them ({{1}}, {{2}}, ...). */
@@ -152,7 +153,7 @@ export function templateParams(
   const name = lead.firstName?.trim() || "ji";
   switch (kind) {
     case "lead_opener":
-      return [name, enquiryAbout(lead)];
+      return [name, enquiryAbout()];
     case "visit_confirmation":
       return [env.PROJECT_NAME, lead.visitSlotText ?? "", env.PROJECT_ADDRESS, env.PROJECT_RERA];
     case "visit_reminder":

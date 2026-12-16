@@ -1,6 +1,6 @@
 "use client";
 
-import { leadInputSchema } from "@chhaano/shared";
+import { DEMO_PROJECT, leadInputSchema } from "@chhaano/shared";
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
 import { type CSSProperties, useState } from "react";
@@ -22,14 +22,11 @@ const SOURCES = [
   ["other", "Other"],
 ] as const;
 
-const BHK = [
+// Only what the project sells: a BHK it doesn't have sends the WhatsApp agent to a human (no fact in its Knowledge Base).
+const BHK: readonly (readonly [string, string])[] = [
   ["", "Not sure yet"],
-  ["1 BHK", "1 BHK"],
-  ["2 BHK", "2 BHK"],
-  ["3 BHK", "3 BHK"],
-  ["4+ BHK", "4+ BHK"],
-  ["Plot", "Plot"],
-] as const;
+  ...DEMO_PROJECT.bhks.map((b) => [`${b} BHK`, `${b} BHK`] as const),
+];
 
 const EMPTY: FormIn = { firstName: "", phone: "", project: "", location: "", budget: "", bhk: "", source: "form", consent: false };
 
@@ -137,7 +134,17 @@ export function LeadIntake() {
               <label htmlFor="project" className="intake-label">
                 Project
               </label>
-              <input id="project" placeholder="Skyline Residency" className="dash-input intake-input" {...register("project")} />
+              {/* One project for now: the WhatsApp agent, its Knowledge Base and the approved opener only know this one. */}
+              <input
+                id="project"
+                value={DEMO_PROJECT.name}
+                readOnly
+                aria-describedby="project-hint"
+                className="dash-input intake-input cursor-not-allowed opacity-70"
+              />
+              <p id="project-hint" className="mt-1 text-[12px] text-faint">
+                The agent only knows this project.
+              </p>
             </div>
             <div>
               <label htmlFor="location" className="intake-label">

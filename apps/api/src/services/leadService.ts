@@ -1,5 +1,6 @@
 import { KIPPS_CONTACT_TAG, parseBudgetInr, toKippsSource } from "@chhaano/shared";
 import type { JunkReason, KippsContactBody, KippsContactPayload, KippsCustomFields, LeadParsed } from "@chhaano/shared";
+import { env } from "../env.js";
 import { Prisma } from "../generated/prisma/client.js";
 import type { Lead } from "../generated/prisma/client.js";
 import { prisma } from "../lib/prisma.js";
@@ -43,6 +44,9 @@ export async function upsertLeadGroup(group: LeadGroup): Promise<UpsertResult> {
     (typeof PROFILE_FIELDS)[number],
     string | undefined
   >;
+  // One project for now: the WhatsApp agent, its Knowledge Base and the approved opener only know PROJECT_NAME,
+  // so a lead is always for it. Whatever project a form or a portal sheet named stays in the Enquiry's raw row.
+  profile.project = env.PROJECT_NAME;
   const newSources = [...new Set(group.inputs.map((i) => i.source))];
   const consenting = group.inputs.find((i) => i.consent);
   const consentSource = consenting ? (consenting.consentSource ?? `${consenting.source}:opt-in`) : undefined;
