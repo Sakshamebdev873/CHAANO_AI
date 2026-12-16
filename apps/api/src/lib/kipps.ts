@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { detectDisqualifier, type KippsContactBody, type KippsContactPayload } from "@chhaano/shared";
 import { env } from "../env.js";
 import { logger } from "./logger.js";
@@ -498,17 +497,21 @@ export const kipps = {
     return last;
   },
 
-  /** Outbound voice call (no-reply fallback). room_name must be unique per call. Confirm in P0-5. */
-  phoneCall: (toPhoneNumber: string) => {
+  /**
+   * Outbound voice call from the voicebot, the way the Kipps dashboard's "Get a call from agent" places it:
+   * /speech/outbound-sip-call/ from Kipps' calling number (KIPPS_CALL_FROM). The older /speech/phone-call/
+   * needs a number of our own on the account and returns 400 "Error creating phone call" on the Free plan.
+   */
+  phoneCall: (toPhoneNumber: string, participantName = "Chhaano") => {
     if (!env.KIPPS_VOICEBOT_ID) throw new KippsError("KIPPS_VOICEBOT_ID is not set");
-    return request<unknown>(api("/speech/phone-call/"), {
+    return request<{ message?: string; room_name?: string }>(api("/speech/outbound-sip-call/"), {
       method: "POST",
       once: true,
       body: {
-        voicebot: env.KIPPS_VOICEBOT_ID,
-        to_phone_number: toPhoneNumber,
-        room_name: `chhaano-${randomUUID()}`,
-        call_origin: "outbound",
+        voicebot_id: env.KIPPS_VOICEBOT_ID,
+        end_user_number: toPhoneNumber,
+        did_number: env.KIPPS_CALL_FROM,
+        participant_name: participantName,
       },
     });
   },

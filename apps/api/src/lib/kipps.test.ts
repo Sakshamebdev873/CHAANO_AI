@@ -5,6 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 process.env.KIPPS_API_KEY = "test-key";
 process.env.KIPPS_BASE_URL = "https://backend.kipps.ai";
 process.env.KIPPS_WHATSAPP_AGENT_ID = "agent-1";
+process.env.KIPPS_VOICEBOT_ID = "voicebot-1";
 process.env.DATABASE_URL ??= "postgresql://unused@localhost/unused";
 
 let mod: typeof import("./kipps.js");
@@ -210,5 +211,19 @@ describe("Riya's handoff line", () => {
     mockFetch({ json: { next: "https://backend.kipps.ai/x?page=2", results: [] } });
     expect(await mod.kipps.recentChats(1)).toEqual([]);
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe("phoneCall", () => {
+  it("dials out the way the dashboard's \"Get a call from agent\" does, from Kipps' calling number", async () => {
+    mockFetch({ json: { message: "Outbound SIP call initiated!", room_name: "phone-call-outbound_x" } });
+    await expect(mod.kipps.phoneCall("+919812345678", "Rahul")).resolves.toMatchObject({ room_name: "phone-call-outbound_x" });
+    expect(calls).toEqual([
+      {
+        method: "POST",
+        url: "https://backend.kipps.ai/speech/outbound-sip-call/",
+        body: { voicebot_id: "voicebot-1", end_user_number: "+919812345678", did_number: "+918031274381", participant_name: "Rahul" },
+      },
+    ]);
   });
 });

@@ -284,7 +284,7 @@ export async function startNoReplyCall(lead: Lead, via: string): Promise<{ outco
     return { outcome: "not_configured" };
   }
   try {
-    const call = await kipps.phoneCall(demoTo ?? lead.phone);
+    const call = await kipps.phoneCall(demoTo ?? lead.phone, lead.firstName ?? "Chhaano");
     await prisma.event.create({
       data: { leadId: lead.id, type: "call.started", payload: { via, ...(demoTo ? { demoTo: `…${demoTo.slice(-4)}` } : {}), response: (call ?? null) as never } },
     });

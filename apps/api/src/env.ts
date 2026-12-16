@@ -41,6 +41,8 @@ const schema = z.object({
   VISIT_REMINDER_HOURS: z.coerce.number().positive().default(24),
   /** Minutes after the opener with no reply from the buyer before the voice call (precall_notice, then the call). */
   NO_REPLY_CALL_MINUTES: z.coerce.number().positive().default(60),
+  /** The calling number Kipps dials out from (the dashboard's "Get a call from agent" uses this one). */
+  KIPPS_CALL_FROM: z.string().trim().min(1).default("+918031274381"),
   /**
    * Demo only: every voice call (and its precall_notice) goes to this number instead of the buyer's, e.g.
    * your own phone. Set it in .env, never in code. Unset = call the buyer.

@@ -42,7 +42,7 @@ describe("startNoReplyCall with DEMO_CALL_TO", () => {
   it("calls the demo phone and sends the pre-call notice there, not to the buyer", async () => {
     const r = await startNoReplyCall(lead, "rep_no_ack");
     expect(r).toMatchObject({ outcome: "started", precall: "sent" });
-    expect(k.phoneCall).toHaveBeenCalledWith("+919812399999");
+    expect(k.phoneCall).toHaveBeenCalledWith("+919812399999", "Rahul");
     expect(k.sendTemplate).toHaveBeenCalledWith(expect.objectContaining({ to: "+919812399999", templateName: "precall_notice" }));
     expect(JSON.stringify(k.sendTemplate.mock.calls)).not.toContain(lead.phone);
   });
