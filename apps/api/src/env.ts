@@ -72,8 +72,16 @@ const schema = z.object({
   BACKUP_REP_NAME: optional,
   BACKUP_REP_PHONE: optional,
   HOOK_SECRET: optional,
-  /** Shared with the Next.js server only. Browsers never see it. */
+  /** Shared with the Next.js server only. Browsers never see it. Without it, lead-data routes refuse every call. */
   SERVER_SECRET: optional,
+  /**
+   * Local dev only: "1" lets lead-data routes answer without SERVER_SECRET. Ignored in production.
+   * Unset by default, so a deploy that forgets SERVER_SECRET fails closed instead of serving lead PII.
+   */
+  ALLOW_INSECURE_LOCAL: z
+    .string()
+    .optional()
+    .transform((v) => v === "1" || v === "true"),
   LLM_API_KEY: optional,
 });
 

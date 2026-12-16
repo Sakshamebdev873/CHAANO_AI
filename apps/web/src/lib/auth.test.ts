@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { checkSignupCode, clearFailures, isLockedOut, recordFailure, safeNextPath } from "./login-guard";
+import {
+  accountKey,
+  checkSignupCode,
+  clearFailures,
+  clientIpFrom,
+  isLockedOut,
+  lockoutSize,
+  recordFailure,
+  safeNextPath,
+  TEAM_CODE_KEY,
+} from "./login-guard";
 import { SESSION_TTL_SECONDS, sessionSecret, signSession, verifySessionToken } from "./session-token";
 
 const SECRET = "x".repeat(40);
@@ -84,5 +94,48 @@ describe("lockout", () => {
     expect(isLockedOut(ip, t0 + 1000)).toBe(true);
     expect(isLockedOut(ip, t0 + 10 * 60 * 1000 + 1)).toBe(false);
     clearFailures(ip);
+  });
+
+  it("an account locks after 5 failures whatever IP each try came from", () => {
+    const key = accountKey("  Rep@Example.com ");
+    const t0 = 2_000_000;
+    for (let i = 0; i < 5; i++) recordFailure(key, t0);
+    expect(isLockedOut(accountKey("rep@example.com"), t0 + 1)).toBe(true);
+    clearFailures(key);
+  });
+
+  it("wrong team codes from everyone share one limit of 20", () => {
+    const t0 = 3_000_000;
+    for (let i = 0; i < 19; i++) recordFailure(TEAM_CODE_KEY, t0);
+    expect(isLockedOut(TEAM_CODE_KEY, t0)).toBe(false);
+    recordFailure(TEAM_CODE_KEY, t0);
+    expect(isLockedOut(TEAM_CODE_KEY, t0)).toBe(true);
+    clearFailures(TEAM_CODE_KEY);
+  });
+
+  it("forgets expired keys instead of growing forever", () => {
+    const t0 = 4_000_000;
+    for (let i = 0; i < 5001; i++) recordFailure(`ip:old-${i}`, t0);
+    recordFailure("ip:new", t0 + 11 * 60 * 1000);
+    expect(lockoutSize()).toBeLessThanOrEqual(5000);
+    expect(isLockedOut("ip:new", t0 + 11 * 60 * 1000)).toBe(false);
+    clearFailures("ip:new");
+  });
+});
+
+describe("client IP for the lockout", () => {
+  it("ignores what the client put on the left of X-Forwarded-For", () => {
+    // Client sent "X-Forwarded-For: 1.2.3.4"; our one proxy appended the address it really saw.
+    expect(clientIpFrom("1.2.3.4, 198.51.100.9", 1)).toBe("198.51.100.9");
+    expect(clientIpFrom("5.6.7.8, 1.2.3.4, 198.51.100.9", 1)).toBe("198.51.100.9");
+  });
+
+  it("counts back past each trusted proxy", () => {
+    expect(clientIpFrom("1.2.3.4, 198.51.100.9, 10.0.0.2", 2)).toBe("198.51.100.9");
+  });
+
+  it("has no IP when no proxy of ours sets the header", () => {
+    expect(clientIpFrom("1.2.3.4", 0)).toBeNull();
+    expect(clientIpFrom(null, 1)).toBeNull();
   });
 });

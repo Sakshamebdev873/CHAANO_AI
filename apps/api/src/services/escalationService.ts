@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Escalation, Lead, Rep } from "../generated/prisma/client.js";
 import { env } from "../env.js";
+import { insecureLocal } from "../middleware/auth.js";
 import { KippsError, kipps } from "../lib/kipps.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
@@ -20,7 +21,8 @@ const windowMs = async () => (await getEscalationMinutes()) * 60_000;
 function ackSecret(): string {
   const secret = env.SERVER_SECRET ?? env.HOOK_SECRET;
   if (secret) return secret;
-  if (env.NODE_ENV === "production") throw new Error("SERVER_SECRET is required to sign ack links");
+  // A fixed key would let anyone forge ack links, so only the explicit local-dev switch gets one.
+  if (!insecureLocal()) throw new Error("SERVER_SECRET is required to sign ack links");
   return "dev-only-ack-secret";
 }
 

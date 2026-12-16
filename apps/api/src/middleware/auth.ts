@@ -22,18 +22,21 @@ export const requireHookSecret: RequestHandler = (req, res, next) => {
   next();
 };
 
+/** Local dev without SERVER_SECRET, switched on by hand. Never in production. */
+export const insecureLocal = () => env.ALLOW_INSECURE_LOCAL && env.NODE_ENV !== "production";
+
 /**
  * Guards lead PII and uploads. Only the Next.js server calls these routes, after it has
  * checked the user's login cookie; it proves itself with X-Server-Secret.
- * Open when SERVER_SECRET is unset, but only outside production (local dev).
+ * Fails closed: with SERVER_SECRET unset every call gets 503, unless ALLOW_INSECURE_LOCAL=1 outside production.
  */
 export const requireServer: RequestHandler = (req, res, next) => {
   if (!env.SERVER_SECRET) {
-    if (env.NODE_ENV === "production") {
-      res.status(503).json({ error: "SERVER_SECRET is not configured" });
+    if (insecureLocal()) {
+      next();
       return;
     }
-    next();
+    res.status(503).json({ error: "SERVER_SECRET is not configured" });
     return;
   }
   const got = req.get("x-server-secret") ?? "";
