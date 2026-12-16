@@ -264,6 +264,12 @@ export function isStopMessage(content: unknown): boolean {
   return detectDisqualifier(text) === "optout";
 }
 
+/** The buyer opts back in after a STOP, the way WhatsApp senders usually offer it: "START" (or "UNSTOP"). */
+export function isStartMessage(content: unknown): boolean {
+  const text = String(content ?? "").replace(/^\s*button:\s*/i, "").trim();
+  return /^(?:start|unstop)\b/i.test(text);
+}
+
 /**
  * Riya's fixed handoff sentence, "Main hamare property expert ko jod rahi hoon, woh isi chat mein jaldi
  * reply karenge." Kipps does not reliably run her notify_handoff function, so Express spots this line instead.
@@ -514,8 +520,13 @@ export const kipps = {
    */
   buyerStopAt: async (phone: string): Promise<Date | null> => {
     let last: Date | null = null;
-    for (const m of await buyerMessages(phone)) if (isStopMessage(m.content) && (!last || m.at > last)) last = m.at;
-    return last;
+    let started: Date | null = null;
+    for (const m of await buyerMessages(phone)) {
+      if (isStopMessage(m.content) && (!last || m.at > last)) last = m.at;
+      if (isStartMessage(m.content) && (!started || m.at > started)) started = m.at;
+    }
+    // A "START" sent after the latest STOP lifts it.
+    return last && started && started > last ? null : last;
   },
 
   /**

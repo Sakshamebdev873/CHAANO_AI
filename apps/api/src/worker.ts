@@ -4,6 +4,8 @@ import { checkDeliveries } from "./services/deliveryService.js";
 import { escalateDue } from "./services/escalationService.js";
 import { sendDueFollowUps } from "./services/followUpService.js";
 import { detectHandoffs } from "./services/handoffWatch.js";
+import { detectRepAcks } from "./services/repAckWatch.js";
+import { kipps, type KippsChat } from "./lib/kipps.js";
 import { pollKippsQualifications } from "./services/kippsPoll.js";
 import { retryFailedSyncs } from "./services/kippsSync.js";
 import { getEscalationSetting } from "./services/workspaceSettings.js";
@@ -30,11 +32,21 @@ export function startWorker(): () => void {
     running = true;
     try {
       // First, and on its own: a Kipps outage here must not hold up escalations or follow-ups.
-      const handed = await detectHandoffs().catch((err: unknown) => {
+      // One read of the agent's chats serves both watchers (handoff line, rep's "Call kar liya" tap).
+      let chats: Promise<KippsChat[]> | undefined;
+      const loadChats = () => (chats ??= kipps.recentChats());
+      const handed = await detectHandoffs(undefined, kipps.isConfigured() && env.KIPPS_WHATSAPP_AGENT_ID ? loadChats : undefined).catch((err: unknown) => {
         logger.warn({ err }, "reading agent chats for handoffs failed");
         return 0;
       });
       if (handed > 0) logger.info({ handed }, "chats handed to a person (agent's handoff line)");
+
+      // Before escalateDue, so a rep who tapped is not timed out on this same tick.
+      const repAcks = await detectRepAcks(undefined, kipps.isConfigured() && env.KIPPS_WHATSAPP_AGENT_ID ? loadChats : undefined).catch((err: unknown) => {
+        logger.warn({ err }, "reading agent chats for rep acks failed");
+        return 0;
+      });
+      if (repAcks > 0) logger.info({ repAcks }, "escalations acked from the rep's card button");
 
       const moved = await escalateDue();
       if (moved > 0) logger.info({ moved }, "escalations moved to backup rep");

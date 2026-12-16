@@ -11,6 +11,7 @@ import { ackToken, cardNotReceived, escalateDue } from "./services/escalationSer
 import { env } from "./env.js";
 import { sendDueFollowUps } from "./services/followUpService.js";
 import { detectHandoffs } from "./services/handoffWatch.js";
+import { detectRepAcks } from "./services/repAckWatch.js";
 
 const run = process.env.DB_TESTS === "1";
 const app = createApp();
@@ -200,6 +201,34 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
     const esc = await prisma.escalation.findFirstOrThrow();
     expect(esc.status).toBe("ACKED");
     expect(esc.ackedAt).not.toBeNull();
+  });
+
+  it("rep taps Call kar liya and Riya skips rep_ack: the worker acks from the chat, once, and no timeout call", async () => {
+    const before = new Date(Date.now() - 60_000);
+    await save(HOT);
+    const after = (ms: number) => new Date(Date.now() + ms);
+    const rep = "919800000101";
+    // A tap from before this card opened is for an older card: it must not close this one.
+    const old = async () => [{ phone: rep, manual: false, messages: [{ role: "user", content: "Button: Call kar liya", at: before }] }];
+    expect(await detectRepAcks(new Date(), old)).toBe(0);
+    expect((await prisma.escalation.findFirstOrThrow()).status).toBe("PENDING");
+
+    const tap = after(1000);
+    const chats = async () => [
+      { phone: rep, manual: false, messages: [
+        { role: "user", content: "Button: Call kar liya", at: tap },
+        { role: "assistant", content: "Thanks, note kar liya ✅", at: after(2000) },
+      ] },
+    ];
+    expect(await detectRepAcks(after(5000), chats)).toBe(1);
+    const esc = await prisma.escalation.findFirstOrThrow();
+    expect(esc.status).toBe("ACKED");
+    expect(await prisma.event.count({ where: { type: "escalation.acked" } })).toBe(1);
+
+    // The next tick sees the same tap: nothing new. Nor does the timeout fire a call.
+    expect(await detectRepAcks(after(10_000), chats)).toBe(0);
+    expect(await escalateDue(new Date(Date.now() + 16 * 60_000))).toBe(0);
+    expect(await prisma.event.count({ where: { type: { startsWith: "call." } } })).toBe(0);
   });
 
   it("handoff: new buyer gets a lead, a timeline event and a rep card with the reason; OPTOUT gets no card", async () => {
