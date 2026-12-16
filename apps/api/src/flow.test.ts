@@ -1,11 +1,13 @@
 // Integration tests for qualification → tier → escalation → ack, against a real Postgres.
 // Run with: DB_TESTS=1 pnpm test
 import request from "supertest";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.js";
 import { drain } from "./lib/background.js";
 import { prisma } from "./lib/prisma.js";
-import { ackToken, escalateDue } from "./services/escalationService.js";
+import { kipps } from "./lib/kipps.js";
+import { checkDeliveries } from "./services/deliveryService.js";
+import { ackToken, cardNotReceived, escalateDue } from "./services/escalationService.js";
 import { env } from "./env.js";
 import { sendDueFollowUps } from "./services/followUpService.js";
 import { detectHandoffs } from "./services/handoffWatch.js";
@@ -335,6 +337,53 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
       expect(await noAckLogged()).toBe(1);
     } finally {
       Object.assign(env, { CALL_START_HOUR: saved.start, CALL_END_HOUR: saved.end });
+    }
+  });
+
+  it("rep card send fails: the backup rep and the buyer call come 2 minutes later, not 15", async () => {
+    const saved = { agent: env.KIPPS_WHATSAPP_AGENT_ID, card: env.KIPPS_REP_CARD_TEMPLATE };
+    Object.assign(env, { KIPPS_WHATSAPP_AGENT_ID: "agent-1", KIPPS_REP_CARD_TEMPLATE: "rep_lead_assigned" });
+    const send = vi.spyOn(kipps, "sendTemplate").mockRejectedValue(new Error("131049: not delivered to maintain healthy ecosystem engagement"));
+    try {
+      const t0 = Date.now();
+      await save(HOT);
+      const esc = await prisma.escalation.findFirstOrThrow();
+      expect(esc.dueAt.getTime() - t0).toBeLessThan(3 * 60_000);
+      expect(esc.dueAt.getTime() - t0).toBeGreaterThan(60_000);
+      const types = (await prisma.event.findMany({ where: { leadId: esc.leadId } })).map((e) => e.type);
+      expect(types).toEqual(expect.arrayContaining(["card.failed", "escalation.fast_tracked"]));
+
+      expect(await escalateDue(new Date(t0 + 2 * 60_000 + 5_000))).toBe(1);
+      expect(await prisma.escalation.count({ where: { status: "PENDING" } })).toBe(1); // the backup rep's
+      expect(await prisma.event.count({ where: { type: { startsWith: "call." }, payload: { path: ["via"], equals: "rep_no_ack" } } })).toBe(1);
+    } finally {
+      send.mockRestore();
+      Object.assign(env, { KIPPS_WHATSAPP_AGENT_ID: saved.agent, KIPPS_REP_CARD_TEMPLATE: saved.card });
+    }
+  });
+
+  it("Meta drops the rep card later: the delivery check brings the backup step forward, once", async () => {
+    await save(HOT);
+    const esc = await prisma.escalation.findFirstOrThrow();
+    await prisma.event.create({
+      data: { leadId: esc.leadId, type: "card.sent", payload: { escalationId: esc.id, messageId: "wamid-1", sentTo: "+919800000101" } },
+    });
+    const configured = vi.spyOn(kipps, "isConfigured").mockReturnValue(true);
+    const read = vi.spyOn(kipps, "recentMessages").mockResolvedValue([
+      { messageId: "wamid-1", status: "failed", error: { code: 131049, title: "Not delivered" } } as never,
+    ]);
+    try {
+      const now = new Date();
+      expect(await checkDeliveries(now)).toBe(1);
+      const moved = await prisma.escalation.findUniqueOrThrow({ where: { id: esc.id } });
+      expect(moved.dueAt).toEqual(new Date(now.getTime() + 2 * 60_000));
+      expect(await prisma.event.count({ where: { type: "card.undelivered" } })).toBe(1);
+      expect(await prisma.event.count({ where: { type: "escalation.fast_tracked" } })).toBe(1);
+      // Already due soon, or no longer PENDING: nothing moves again.
+      expect(await cardNotReceived(esc.id, "again", now)).toBe(false);
+    } finally {
+      configured.mockRestore();
+      read.mockRestore();
     }
   });
 

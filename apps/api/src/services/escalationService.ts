@@ -78,7 +78,26 @@ async function sendCard(esc: Escalation & { rep: Rep; lead: Lead }, whyOverride?
         : { message: String(err) };
     logger.error({ leadId: lead.id, ...detail }, "rep card failed");
     await prisma.event.create({ data: { leadId: lead.id, type: "card.failed", payload: { escalationId: esc.id, ...detail } } });
+    await cardNotReceived(esc.id, detail.message);
   }
+}
+
+/**
+ * The rep never got this escalation's card (the send failed, or Meta dropped it later): bring its timeout
+ * forward to CARD_FAILED_BACKUP_MINUTES from now, so the backup rep's card and the call to the buyer don't
+ * wait out the full window for a rep who doesn't know. Only a PENDING escalation due later than that moves.
+ */
+export async function cardNotReceived(escalationId: string, why: string, now = new Date()): Promise<boolean> {
+  const dueAt = new Date(now.getTime() + env.CARD_FAILED_BACKUP_MINUTES * 60_000);
+  const esc = await prisma.escalation.findUnique({ where: { id: escalationId }, select: { leadId: true } });
+  if (!esc) return false;
+  const moved = await prisma.escalation.updateMany({ where: { id: escalationId, status: "PENDING", dueAt: { gt: dueAt } }, data: { dueAt } });
+  if (moved.count === 0) return false;
+  await prisma.event.create({
+    data: { leadId: esc.leadId, type: "escalation.fast_tracked", payload: { escalationId, why: why.slice(0, 200), dueAt: dueAt.toISOString() } },
+  });
+  logger.warn({ leadId: esc.leadId, escalationId, dueAt: dueAt.toISOString() }, "rep card not received: backup step brought forward");
+  return true;
 }
 
 /** True for the unique-index error: here, the lead already has a PENDING escalation. */

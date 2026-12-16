@@ -64,6 +64,11 @@ const schema = z.object({
   PROJECT_PAYMENT_PLAN: z.string().trim().min(1).default("10:80:10 plan, booking pe sirf 10%"),
   /** Minutes a rep has to tap "Call kar liya" before the backup rep gets the card. Demo: 2. */
   ESCALATION_MINUTES: z.coerce.number().positive().default(15),
+  /**
+   * The rep's card failed or Meta didn't deliver it: the rep doesn't know, so waiting the full window only
+   * keeps the buyer waiting. The backup step (backup rep's card, call to the buyer) runs this many minutes later.
+   */
+  CARD_FAILED_BACKUP_MINUTES: z.coerce.number().min(0).default(2),
   WORKER_INTERVAL_SECONDS: z.coerce.number().int().min(5).default(30),
   WORKER_ENABLED: z
     .string()

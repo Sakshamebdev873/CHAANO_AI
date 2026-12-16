@@ -2,6 +2,7 @@ import type { Prisma } from "../generated/prisma/client.js";
 import { type KippsMessageStatus, kipps } from "../lib/kipps.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
+import { cardNotReceived } from "./escalationService.js";
 
 /**
  * Kipps answers a template send with "sent" as soon as Meta accepts it. Whether it reached the phone
@@ -90,6 +91,8 @@ export async function checkDeliveries(now = new Date()): Promise<number> {
         if (e.leadId && (p.kind === "visit_reminder" || p.kind === "warm_nurture")) {
           await prisma.followUp.updateMany({ where: { leadId: e.leadId, kind: p.kind, status: "SENT" }, data: { status: "FAILED", error: why } });
         }
+        // The rep never saw the card: don't make the buyer wait out the full window.
+        if (e.type === "card.sent" && typeof p.escalationId === "string") await cardNotReceived(p.escalationId, why ?? "card not delivered", now);
       }
       settled++;
     }
