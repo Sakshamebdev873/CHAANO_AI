@@ -32,6 +32,8 @@ enum QualSource {
   KIPPS_AGENT
   RUBRIC
   LLM_SAMPLE
+  /// The buyer's family picked a visit slot on the family page (/f/<token>).
+  FAMILY_PAGE
 }
 
 enum EscStatus {

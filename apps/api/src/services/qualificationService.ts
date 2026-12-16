@@ -1,4 +1,5 @@
 import {
+  FAMILY_DECISION,
   type QualificationPayload,
   type ScoreResult,
   type Tier,
@@ -8,7 +9,7 @@ import {
   signalsFromQualification,
   whyHot,
 } from "@chhaano/shared";
-import type { Lead, Prisma, Stage } from "../generated/prisma/client.js";
+import type { Lead, Prisma, QualSource, Stage } from "../generated/prisma/client.js";
 import { reserve } from "../lib/background.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
@@ -122,6 +123,8 @@ export async function findOrCreateLead(
 export async function saveQualification(
   q: QualificationPayload,
   raw: unknown,
+  /** Who saved it: the WhatsApp agent (default) or the family page. */
+  source: Extract<QualSource, "KIPPS_AGENT" | "FAMILY_PAGE"> = "KIPPS_AGENT",
 ): Promise<{ result: SaveResult; persisted: Promise<void> } | { error: "invalid_phone" }> {
   const phone = normalizePhone(q.phone);
   if (!phone.ok) return { error: "invalid_phone" };
@@ -131,7 +134,7 @@ export async function saveQualification(
   const slot = reserve(phone.e164);
   try {
     await slot.turn;
-    return await scoreAndPersist(q, raw, phone.e164, slot.release);
+    return await scoreAndPersist(q, raw, phone.e164, slot.release, source);
   } finally {
     slot.release(); // no-op once the write has been handed over
   }
@@ -142,8 +145,13 @@ async function scoreAndPersist(
   raw: unknown,
   e164: string,
   release: (work: Promise<unknown>) => void,
+  source: Extract<QualSource, "KIPPS_AGENT" | "FAMILY_PAGE">,
 ): Promise<{ result: SaveResult; persisted: Promise<void> }> {
   const { lead, created } = await findOrCreateLead(e164, q);
+
+  // Once the family has answered on the family page, a later chat line ("wife se puchna hai") can't undo it.
+  const familyAnswered = lead.decisionMaker === FAMILY_DECISION;
+  const decisionMaker = familyAnswered ? FAMILY_DECISION : (q.decision_maker ?? lead.decisionMaker ?? undefined);
 
   // A slot booked in an earlier save still counts: a later save without it must not drop the visit.
   const visitText = q.visit_slot ?? lead.visitSlotText ?? undefined;
@@ -152,7 +160,7 @@ async function scoreAndPersist(
   const known = {
     timeline: q.timeline ?? (lead.timelineMonths != null ? `${lead.timelineMonths} months` : undefined),
     loan_status: q.loan_status ?? lead.loanStatus ?? undefined,
-    decision_maker: q.decision_maker ?? lead.decisionMaker ?? undefined,
+    decision_maker: decisionMaker,
     purpose: q.purpose ?? lead.purpose ?? undefined,
   };
   const signals = signalsFromQualification(
@@ -177,7 +185,7 @@ async function scoreAndPersist(
     ...(typeof timeline === "number" ? { timelineMonths: Math.round(timeline) } : {}),
     ...(q.loan_status ? { loanStatus: q.loan_status } : {}),
     ...(q.purpose ? { purpose: q.purpose } : {}),
-    ...(q.decision_maker ? { decisionMaker: q.decision_maker } : {}),
+    ...(q.decision_maker && !familyAnswered ? { decisionMaker: q.decision_maker } : {}),
     ...(visitText ? { visitSlotText: visitText, visitSlot: parseVisitSlot(visitText) } : {}),
     ...(result.tier === "JUNK" ? { junkReason: `agent:${signals.disqualifier}` } : {}),
   };
@@ -192,7 +200,7 @@ async function scoreAndPersist(
       prisma.qualification.create({
         data: {
           leadId: lead.id,
-          source: "KIPPS_AGENT",
+          source,
           score: q.lead_score ?? null,
           tier: theirs,
           fields: raw as Prisma.InputJsonValue,
@@ -214,7 +222,7 @@ async function scoreAndPersist(
         data: {
           leadId: lead.id,
           type: "qual.saved",
-          payload: { tier: result.tier, score: result.score, stage, keptStage: kept, kippsTier: theirs, kippsScore: q.lead_score ?? null, reasons: result.reasons },
+          payload: { source, tier: result.tier, score: result.score, stage, keptStage: kept, kippsTier: theirs, kippsScore: q.lead_score ?? null, reasons: result.reasons },
         },
       }),
     ]);

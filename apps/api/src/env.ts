@@ -11,6 +11,11 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   WEB_ORIGIN: z.string().default("http://localhost:3000"),
+  /**
+   * This API's public address (the ngrok domain), e.g. https://x.ngrok-free.dev. The family page link
+   * (/f/<token>) is built on it, so a buyer's family can open it on their own phone. Unset = no family link.
+   */
+  PUBLIC_API_ORIGIN: optional,
   KIPPS_API_KEY: optional,
   KIPPS_BASE_URL: z.string().url().default("https://backend.kipps.ai"),
   KIPPS_TRIAGE_WEBHOOK_URL: optional,

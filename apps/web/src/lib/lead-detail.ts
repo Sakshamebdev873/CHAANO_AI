@@ -73,11 +73,17 @@ export const EVENT_TEXT: Record<string, string> = {
   "call.started": "Voice call started",
   "call.logged": "Voice call ready (voicebot not connected yet)",
   "call.failed": "Voice call failed",
+  "family.link_offered": "Family link given to the buyer to forward",
+  "family.opened": "Family opened the project page",
+  "family.visit_booked": "Family picked a visit slot",
+  "family.joined": "Family will join the visit",
 };
 
 export function eventDetail(e: LeadDetail["events"][number]): string {
   const p = e.payload;
-  if (e.type === "qual.saved") return `${p.tier} · score ${p.score}${p.kippsTier ? ` · Kipps said ${p.kippsTier}` : ""}`;
+  if (e.type === "qual.saved") return `${p.source === "FAMILY_PAGE" ? "from the family page · " : ""}${p.tier} · score ${p.score}${p.kippsTier ? ` · Kipps said ${p.kippsTier}` : ""}`;
+  if (e.type === "family.opened") return Number(p.count) > 1 ? `opened ${Number(p.count)} times` : "";
+  if ((e.type === "family.visit_booked" || e.type === "family.joined") && p.slot) return String(p.slot);
   if (e.type === "lead.merged") return `enquiry #${p.enquiryCount} from ${(p.sources as string[] | undefined)?.join(", ")}`;
   if (e.type === "kipps.skipped") return String(p.reason ?? "");
   if (e.type === "followup.planned") return `${String(p.kind).replace(/_/g, " ")} · ${when.format(new Date(String(p.dueAt)))}`;

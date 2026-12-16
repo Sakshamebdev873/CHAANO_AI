@@ -18,7 +18,8 @@ import { getEscalationMinutes } from "./workspaceSettings.js";
 /** The backup window: the dashboard's stored value, else env ESCALATION_MINUTES. Only new escalations read it. */
 const windowMs = async () => (await getEscalationMinutes()) * 60_000;
 
-function ackSecret(): string {
+/** The HMAC key for signed links (rep ack, family page). */
+export function ackSecret(): string {
   const secret = env.SERVER_SECRET ?? env.HOOK_SECRET;
   if (secret) return secret;
   // A fixed key would let anyone forge ack links, so only the explicit local-dev switch gets one.

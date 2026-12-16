@@ -8,6 +8,7 @@ import { env } from "./env.js";
 import { logger } from "./lib/logger.js";
 import { authRouter } from "./routes/auth.js";
 import { escalationsRouter } from "./routes/escalations.js";
+import { familyRouter } from "./routes/family.js";
 import { filesRouter } from "./routes/files.js";
 import { healthRouter } from "./routes/health.js";
 import { hooksRouter } from "./routes/hooks.js";
@@ -34,6 +35,7 @@ export function createApp() {
   app.use(escalationsRouter);
   app.use(statsRouter);
   app.use(workspaceRouter);
+  app.use(familyRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: "not_found" });

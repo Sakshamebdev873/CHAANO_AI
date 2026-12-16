@@ -6,6 +6,7 @@ import { serialize, track } from "../lib/background.js";
 import { prisma } from "../lib/prisma.js";
 import { requireHookSecret } from "../middleware/auth.js";
 import { ackByPhones, handOffToHuman, handoffReason } from "../services/escalationService.js";
+import { offerFamilyLink } from "../services/familyService.js";
 import { agentDateHints } from "../services/followUpService.js";
 import { recentHandoff } from "../services/handoffWatch.js";
 import { refreshKippsContact } from "../services/kippsSync.js";
@@ -45,13 +46,21 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
   const { result } = saved;
   // The model does not know today's date and gets the calendar format wrong: hand it both, ready to use.
   const dates = agentDateHints(parsed.data.visit_slot);
+  // "Wife se puchna padega": hand Riya the family link and the exact message to forward (once per lead).
+  const family = await offerFamilyLink(result.leadId, {
+    decisionMakerText: parsed.data.decision_maker,
+    visitSlot: parsed.data.visit_slot,
+    tier: result.tier,
+    stage: result.stage,
+  }).catch(() => undefined);
   res.json({
     ok: true,
     tier: result.tier,
     score: result.score,
     stage: result.stage,
     ...dates,
-    next: nextStep(result.tier, dates),
+    ...(family ? { family_link: family.url } : {}),
+    next: nextStep(result.tier, dates, family?.message),
   });
 });
 
@@ -59,10 +68,14 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
  * What the agent should do next, as plain steps. Tool calls are named with their exact values, because the
  * agent tends to say "invite bhej diya" without calling the function at all.
  */
-function nextStep(tier: string, dates: { visit_date?: string; visit_time?: string }): string {
+export function nextStep(tier: string, dates: { visit_date?: string; visit_time?: string }, familyMessage?: string): string {
   if (tier === "JUNK") return "junk: thank them politely and close the chat";
   const steps: string[] = [];
   if (tier === "HOT") steps.push('hot: say "Bahut badhiya! Hamare property expert 15 minute ke andar aapko call karenge."');
+  if (familyMessage) {
+    steps.push(`family decides too: send the buyer exactly this message, word for word, with the link, then wait for their reply: ${JSON.stringify(familyMessage)}`);
+    return steps.join(" ");
+  }
   if (dates.visit_date && dates.visit_time) {
     steps.push(
       `visit saved for ${dates.visit_date} ${dates.visit_time} IST: say "Slot note kar liya", then ask for their email for the calendar invite.`,
