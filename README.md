@@ -66,7 +66,7 @@ Every Kipps call goes through one client (`apps/api/src/lib/kipps.ts`) with `Api
 | Works end to end (tested on a real phone) | Not yet |
 |---|---|
 | Form intake → dedupe → Kipps contact → `lead_opener` | The no-reply and no-rep-ack timers ringing a phone by themselves end to end (each step was tested on its own: call + `precall_notice` to the demo number, 16 Dec) |
-| Outbound AI call by API (`/speech/outbound-sip-call/`) + `precall_notice`, to `DEMO_CALL_TO` in the demo | |
+| Outbound AI call by API (`/speech/outbound-sip-call/`) + `precall_notice`, to `DEMO_CALL_TO` in the demo (rang, 16 Dec) | |
 | Hinglish chat → `save_qualification` → score → HOT / WARM | Rep card: `rep_hot_card` hits Meta's marketing cap (131049); the UTILITY rewrite `rep_lead_assigned` is awaiting Meta approval |
 | `visit_confirmation`, `visit_reminder`, `warm_nurture` delivered and read | The rep's "Call kar liya" → `rep_ack` loop, end to end |
 | Delivery check: a Meta failure shows on the lead timeline within a minute | Google Calendar booking from the chat |
