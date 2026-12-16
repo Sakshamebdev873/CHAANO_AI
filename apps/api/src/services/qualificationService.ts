@@ -182,7 +182,12 @@ async function scoreAndPersist(
     ...(result.tier === "JUNK" ? { junkReason: `agent:${signals.disqualifier}` } : {}),
   };
 
-  const persisted = (async () => {
+  // The lock covers only the DB write: the next save for this phone needs this lead's new state, not this
+  // save's WhatsApp sends. Waiting on those (rep card, confirmation, contact refresh) could push the next
+  // save past Kipps' ~5 sec limit. Duplicates can't come from the sends running side by side: one PENDING
+  // escalation per lead is a DB rule, follow-ups are unique per lead and kind, and the next save compares
+  // against the lead as this one wrote it.
+  const written = (async () => {
     const [, , updated] = await prisma.$transaction([
       prisma.qualification.create({
         data: {
@@ -213,11 +218,14 @@ async function scoreAndPersist(
         },
       }),
     ]);
+    return updated;
+  })();
+  const persisted = written.then(async (updated) => {
     if (result.tier === "HOT" && stage !== "OPTOUT") await openEscalation(lead.id);
     await afterQualification(lead, updated).catch((err) => logger.error({ err, leadId: lead.id }, "follow-up planning failed"));
     refreshKippsContact(lead.id);
-  })();
-  release(persisted);
+  });
+  release(written);
 
   // What the agent is told is where the lead now stands, so a kept HOT lead isn't handled as WARM in the chat.
   const shown = kept

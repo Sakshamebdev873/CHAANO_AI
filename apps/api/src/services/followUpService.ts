@@ -2,6 +2,7 @@ import { normalizePhone } from "@chhaano/shared";
 import type { FollowUp, Lead } from "../generated/prisma/client.js";
 import { env } from "../env.js";
 import { KippsError, kipps } from "../lib/kipps.js";
+import { callWindowOpensAt } from "../lib/ist.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 
@@ -259,7 +260,19 @@ export async function sendLeadOpener(lead: Lead, now = new Date()): Promise<Open
   return result.outcome;
 }
 
-export type CallOutcome = "started" | "failed" | "not_configured" | "not_callable";
+/** A "no rep called in time" voice call that fell at night, held as a follow-up until the morning. */
+export const NO_ACK_CALL = "no_ack_call";
+
+/** Hold a night-time no-ack call until `until` (one per lead: a later timeout just moves the same row). */
+export async function holdNoAckCall(leadId: string, until: Date): Promise<void> {
+  await prisma.followUp.upsert({
+    where: { leadId_kind: { leadId, kind: NO_ACK_CALL } },
+    create: { leadId, kind: NO_ACK_CALL, dueAt: until },
+    update: { dueAt: until, status: "PENDING", sentAt: null, error: null },
+  });
+}
+
+export type CallOutcome = "started" | "failed" | "not_configured" | "not_callable" | "deferred";
 
 /** DEMO_CALL_TO as E.164, or undefined when unset or not a valid number. */
 export function demoCallTo(): string | undefined {
@@ -273,11 +286,21 @@ export function demoCallTo(): string | undefined {
  * the buyer is never told "we're calling you" for nothing. The notice failing never undoes the call.
  * Every outcome lands on the timeline.
  */
-export async function startNoReplyCall(lead: Lead, via: string): Promise<{ outcome: CallOutcome; precall?: SendOutcome; error?: string; status?: number | null }> {
+export async function startNoReplyCall(
+  lead: Lead,
+  via: string,
+  now = new Date(),
+): Promise<{ outcome: CallOutcome; precall?: SendOutcome; error?: string; status?: number | null; until?: Date }> {
   // Demo: the call rings DEMO_CALL_TO (your own phone), so a demo or simulated lead can be called too.
   const demoTo = demoCallTo();
   if (lead.stage === "OPTOUT" || lead.stage === "JUNK") return { outcome: "not_callable" };
   if (!demoTo && (!lead.consentAt || lead.isSimulated)) return { outcome: "not_callable" };
+  // No buyer is called at night (default 9 pm–9 am IST). The demo phone is yours, so it rings any time.
+  const until = demoTo ? null : callWindowOpensAt(now, env.CALL_START_HOUR, env.CALL_END_HOUR);
+  if (until) {
+    await prisma.event.create({ data: { leadId: lead.id, type: "call.deferred", payload: { via, until: until.toISOString() } } });
+    return { outcome: "deferred", until };
+  }
   if (await stoppedOnWhatsApp(lead)) return { outcome: "not_callable" };
   if (!env.KIPPS_VOICEBOT_ID || !kipps.isConfigured()) {
     await prisma.event.create({ data: { leadId: lead.id, type: "call.logged", payload: { via, reason: "voicebot_not_configured" } } });
@@ -386,7 +409,30 @@ export async function sendDueFollowUps(now = new Date()): Promise<number> {
         await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind: f.kind, reason } } });
         continue;
       }
-      const call = await startNoReplyCall(lead, "no_reply_timer");
+      const call = await startNoReplyCall(lead, "no_reply_timer", now);
+      if (call.outcome === "deferred" && call.until) {
+        await prisma.followUp.update({ where: { id: f.id }, data: { status: "PENDING", dueAt: call.until } });
+        continue;
+      }
+      const status = call.outcome === "started" ? "SENT" : call.outcome === "not_configured" ? "LOGGED" : call.outcome === "not_callable" ? "SKIPPED" : "FAILED";
+      await prisma.followUp.update({ where: { id: f.id }, data: { status, sentAt: new Date(), error: call.error ?? (call.outcome === "started" ? null : call.outcome) } });
+      sent++;
+      continue;
+    }
+
+    if (f.kind === NO_ACK_CALL) {
+      // Held from the night before: call only if no rep has called the buyer since.
+      const acked = await prisma.escalation.findFirst({ where: { leadId: lead.id, status: "ACKED", ackedAt: { gte: f.createdAt } }, select: { id: true } });
+      if (acked) {
+        await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: "rep_acked" } });
+        await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind: f.kind, reason: "rep_acked" } } });
+        continue;
+      }
+      const call = await startNoReplyCall(lead, "rep_no_ack", now);
+      if (call.outcome === "deferred" && call.until) {
+        await prisma.followUp.update({ where: { id: f.id }, data: { status: "PENDING", dueAt: call.until } });
+        continue;
+      }
       const status = call.outcome === "started" ? "SENT" : call.outcome === "not_configured" ? "LOGGED" : call.outcome === "not_callable" ? "SKIPPED" : "FAILED";
       await prisma.followUp.update({ where: { id: f.id }, data: { status, sentAt: new Date(), error: call.error ?? (call.outcome === "started" ? null : call.outcome) } });
       sent++;

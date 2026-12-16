@@ -5,13 +5,14 @@ import { escalateDue } from "./services/escalationService.js";
 import { sendDueFollowUps } from "./services/followUpService.js";
 import { detectHandoffs } from "./services/handoffWatch.js";
 import { pollKippsQualifications } from "./services/kippsPoll.js";
+import { retryFailedSyncs } from "./services/kippsSync.js";
 import { getEscalationSetting } from "./services/workspaceSettings.js";
 
 /**
  * In-process worker. Every WORKER_INTERVAL_SECONDS: hand chats to a person when Riya said her handoff
  * line (Kipps does not reliably call our handoff hook), move overdue escalations to the backup rep,
- * send due follow-ups (visit reminder, warm nurture), and read back whether recent WhatsApp sends
- * reached the phone (Meta can drop an accepted message later).
+ * send due follow-ups (visit reminder, warm nurture), read back whether recent WhatsApp sends
+ * reached the phone (Meta can drop an accepted message later), and retry new leads whose Kipps sync failed.
  * Every KIPPS_POLL_SECONDS (when a Triage campaign is set): read new qualification results from Kipps.
  * A tick never overlaps the previous one. State lives in Postgres, so a restart just carries on.
  */
@@ -43,6 +44,9 @@ export function startWorker(): () => void {
 
       const settled = await checkDeliveries();
       if (settled > 0) logger.info({ settled }, "WhatsApp delivery status read back");
+
+      const retried = await retryFailedSyncs();
+      if (retried > 0) logger.info({ retried }, "failed Kipps syncs retried");
 
       if (env.KIPPS_TRIAGE_CAMPAIGN_ID && Date.now() - lastPoll >= env.KIPPS_POLL_SECONDS * 1000) {
         lastPoll = Date.now();

@@ -182,6 +182,31 @@ describe("Riya's handoff line", () => {
     expect(mod.isHandoffLine(null)).toBe(false);
   });
 
+  it("isHandoffLine: the model's rewordings count; the holding line after a handoff doesn't", () => {
+    expect(mod.isHandoffLine("Main aapko hamare property expert se connect kar rahi hoon.")).toBe(true);
+    expect(mod.isHandoffLine("Aapki baat hamare sales manager se karwa rahi hoon.")).toBe(true);
+    expect(mod.isHandoffLine("Main hamare expert se aapki baat karwa rahi hoon.")).toBe(true);
+    expect(mod.isHandoffLine("Main aapko team se transfer kar rahi hoon.")).toBe(true);
+    expect(mod.isHandoffLine("Connecting you to our property expert now.")).toBe(true);
+    expect(mod.isHandoffLine("Hamare expert jaldi isi chat mein reply karenge.")).toBe(false);
+  });
+
+  it("asksForPerson: the buyer wants a human, in Hinglish, English or Hindi; not a refusal or a question about the bot", () => {
+    for (const ask of [
+      "Mujhe kisi insaan se baat karni hai",
+      "insaan se baat karao",
+      "Button: Talk to a real person",
+      "kisi human se connect karo please",
+      "manager se baat karni hai",
+      "मुझे किसी इंसान से बात करनी है",
+    ]) {
+      expect(mod.asksForPerson(ask), ask).toBe(true);
+    }
+    for (const other of ["insaan se baat nahi karni, aap hi batao", "Aap insaan ho ya bot?", "call karo", "2 BHK ka price kya hai?", null]) {
+      expect(mod.asksForPerson(other), String(other)).toBe(false);
+    }
+  });
+
   it("recentChats: every chat on the agent, all pages up to the limit, messages oldest first", async () => {
     mockFetch(
       {

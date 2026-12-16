@@ -270,7 +270,28 @@ export function isStopMessage(content: unknown): boolean {
  */
 export function isHandoffLine(content: unknown): boolean {
   const text = String(content ?? "").toLowerCase();
-  return /\bjod\s+rah[ia]\s+h(?:oo|u)n\b/.test(text) && /\b(?:expert|team|colleague|insaan|sales)\b/.test(text);
+  // "jod rahi hoon" is the prompt's wording; the others are how the model rephrases it ("connect kar rahi hoon",
+  // "transfer kar rahi hoon", "baat karwa rahi hoon", "connecting you"). Not the HOT line ("expert ... call
+  // karenge") or the holding line after a handoff ("expert jaldi ... reply karenge"): those promise, not connect.
+  const connecting =
+    /\b(?:jod|connect\s+kar(?:wa|va)?|transfer\s+kar)\s+rah[ia]\s+h(?:oo|u)n\b/.test(text) ||
+    /\bbaat\b.{0,40}?\bkar(?:wa|va)\s+rah[ia]\s+h(?:oo|u)n\b/.test(text) ||
+    /\b(?:connecting|transferring)\s+you\b/.test(text);
+  return connecting && /\b(?:expert|team|colleague|insaan|sales|person|executive|manager)\b/.test(text);
+}
+
+/**
+ * The buyer asks for a person: "insaan se baat karni hai", "kisi human se connect karo", "talk to a real person",
+ * "मुझे किसी इंसान से बात करनी है". Not when they say they don't want one ("insaan se baat nahi karni").
+ */
+export function asksForPerson(content: unknown): boolean {
+  const text = String(content ?? "").toLowerCase().replace(/^\s*button:\s*/, "");
+  const who =
+    /\b(?:insaan|insan|human|real person|kisi (?:person|bande|banda|aadmi)|manager|sales (?:person|team|wale)|executive|agent)\b/.test(text) ||
+    /(?:इंसान|इन्सान|व्यक्ति|मैनेजर)/.test(text);
+  const talk = /\b(?:baat|talk|speak|connect|call|contact|milwa|milao|jodo|jod do)\b/.test(text) || /(?:बात|कॉल)/.test(text);
+  const refused = /\b(?:nahi|nahin|nhi|mat|don'?t|do not|no need|zaroorat nahi)\b/.test(text) || /(?:नहीं|मत)/.test(text);
+  return who && talk && !refused;
 }
 
 export interface KippsChatMessage {

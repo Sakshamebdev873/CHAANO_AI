@@ -6,6 +6,7 @@ import { createApp } from "./app.js";
 import { drain } from "./lib/background.js";
 import { prisma } from "./lib/prisma.js";
 import { ackToken, escalateDue } from "./services/escalationService.js";
+import { env } from "./env.js";
 import { sendDueFollowUps } from "./services/followUpService.js";
 import { detectHandoffs } from "./services/handoffWatch.js";
 
@@ -251,6 +252,90 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
 
     // A 3-hour-old line from another chat is not acted on.
     expect(await prisma.lead.findUnique({ where: { phone: "+919812340012" } })).toBeNull();
+  });
+
+  it("the buyer asks for a person and Riya never says her line: handed over once from the buyer's words", async () => {
+    const now = new Date();
+    const ago = (min: number) => new Date(now.getTime() - min * 60_000);
+    const chats = async () => [
+      { phone: "919812340021", manual: false, messages: [
+        { role: "user", content: "kisi human se connect karo please", at: ago(5) },
+        { role: "assistant", content: "Ji bilkul, aapko kya jaanna hai?", at: ago(5) },
+      ] },
+    ];
+    expect(await detectHandoffs(now, chats)).toBe(1);
+    await drain();
+    const lead = await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340021" }, include: { events: true, escalations: true } });
+    expect(lead.events.find((e) => e.type === "human.handoff")?.payload).toMatchObject({ reason: "asked_human", source: "buyer_words" });
+    expect(lead.escalations).toHaveLength(1);
+
+    // Asking again while waiting doesn't send the rep a second card.
+    const again = async () => [
+      { phone: "919812340021", manual: false, messages: [{ role: "user", content: "insaan se baat kab hogi?", at: ago(4) }] },
+    ];
+    expect(await detectHandoffs(now, again)).toBe(0);
+    expect(await prisma.event.count({ where: { leadId: lead.id, type: "human.handoff" } })).toBe(1);
+  });
+
+  it("rep ack with two buyers waiting: asks which one instead of guessing, then takes the last 4 digits", async () => {
+    await save(HOT);
+    await save({ ...HOT, phone: "+91 98123 40031", name: "Meera" });
+    expect(await prisma.escalation.count({ where: { status: "PENDING" } })).toBe(2);
+
+    const ask = await request(app).post("/hooks/kipps/rep-ack").set(HOOK).send({ rep_phone: "98000 00101" });
+    expect(ask.status).toBe(409);
+    expect(ask.body).toMatchObject({ ok: false, error: "which_lead" });
+    expect(ask.body.leads).toEqual(expect.arrayContaining([{ name: "Rahul", phoneEnd: "0001" }, { name: "Meera", phoneEnd: "0031" }]));
+    expect(await prisma.escalation.count({ where: { status: "ACKED" } })).toBe(0);
+
+    const ok = await request(app).post("/hooks/kipps/rep-ack").set(HOOK).send({ rep_phone: "98000 00101", lead_phone: "0031" });
+    expect(ok.body).toMatchObject({ ok: true, already: false });
+    const acked = await prisma.escalation.findFirstOrThrow({ where: { status: "ACKED" }, include: { lead: true } });
+    expect(acked.lead.phone).toBe("+919812340031");
+  });
+
+  it("timeout for a lead that opted out meanwhile: no call to the buyer and no backup card", async () => {
+    await save(HOT);
+    await prisma.lead.update({ where: { phone: "+919812340001" }, data: { stage: "OPTOUT" } });
+    expect(await escalateDue(new Date(Date.now() + 16 * 60_000))).toBe(1);
+    expect(await prisma.escalation.count()).toBe(1);
+    expect(await prisma.event.count({ where: { type: { startsWith: "call." } } })).toBe(0);
+    const timeout = await prisma.event.findFirstOrThrow({ where: { type: "escalation.timeout" } });
+    expect(timeout.payload).toMatchObject({ backupSkipped: "closed" });
+  });
+
+  it("no rep acks at night: the buyer's call waits for 9 am, and is dropped if a rep calls first", async () => {
+    const saved = { start: env.CALL_START_HOUR, end: env.CALL_END_HOUR };
+    Object.assign(env, { CALL_START_HOUR: 9, CALL_END_HOUR: 21 });
+    try {
+      await save(HOT);
+      await prisma.escalation.updateMany({ data: { dueAt: new Date("2026-12-16T21:00:00+05:30") } });
+      const night = new Date("2026-12-16T22:30:00+05:30");
+      const morning = new Date("2026-12-17T09:00:00+05:30");
+
+      expect(await escalateDue(night)).toBe(1);
+      const held = await prisma.followUp.findFirstOrThrow({ where: { kind: "no_ack_call" } });
+      expect(held).toMatchObject({ status: "PENDING", dueAt: morning });
+      expect(await prisma.event.count({ where: { type: "call.deferred" } })).toBe(1);
+
+      // Not yet at 8:59; at 9:00 the call goes (logged here: no voicebot in tests).
+      const noAckLogged = () => prisma.event.count({ where: { type: "call.logged", payload: { path: ["via"], equals: "rep_no_ack" } } });
+      await sendDueFollowUps(new Date(morning.getTime() - 60_000));
+      expect(await prisma.followUp.findUniqueOrThrow({ where: { id: held.id } })).toMatchObject({ status: "PENDING" });
+      expect(await noAckLogged()).toBe(0);
+      await sendDueFollowUps(morning);
+      expect(await prisma.followUp.findUniqueOrThrow({ where: { id: held.id } })).toMatchObject({ status: "LOGGED" });
+      expect(await noAckLogged()).toBe(1);
+
+      // Another night: the backup rep acks before morning, so no call.
+      await prisma.followUp.update({ where: { id: held.id }, data: { status: "PENDING", dueAt: morning, createdAt: night } });
+      await prisma.escalation.updateMany({ where: { status: "PENDING" }, data: { status: "ACKED", ackedAt: new Date(night.getTime() + 60_000) } });
+      await sendDueFollowUps(morning);
+      expect(await prisma.followUp.findUniqueOrThrow({ where: { id: held.id } })).toMatchObject({ status: "SKIPPED", error: "rep_acked" });
+      expect(await noAckLogged()).toBe(1);
+    } finally {
+      Object.assign(env, { CALL_START_HOUR: saved.start, CALL_END_HOUR: saved.end });
+    }
   });
 
   it("web ack: signed token works, a forged one does not", async () => {

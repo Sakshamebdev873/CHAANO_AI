@@ -83,6 +83,8 @@ escalationsRouter.post("/demo/no-reply/:leadId", requireServer, async (req, res)
     res.status(409).json({ error: "not_callable", message: "Only consenting, non-junk, real leads get a call." });
   } else if (call.outcome === "not_configured") {
     res.status(503).json({ error: "voice_not_configured", message: "Set KIPPS_VOICEBOT_ID (and a Kipps calling number) first." });
+  } else if (call.outcome === "deferred") {
+    res.status(409).json({ error: "outside_call_hours", message: "Buyers are only called between 9 am and 9 pm IST.", until: call.until?.toISOString() ?? null });
   } else if (call.outcome === "failed") {
     res.status(502).json({ error: "kipps_call_failed", message: call.error, status: call.status ?? null });
   } else {

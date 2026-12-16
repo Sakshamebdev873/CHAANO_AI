@@ -5,7 +5,7 @@ import { insecureLocal } from "../middleware/auth.js";
 import { KippsError, kipps } from "../lib/kipps.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
-import { startNoReplyCall } from "./followUpService.js";
+import { holdNoAckCall, startNoReplyCall } from "./followUpService.js";
 import { getEscalationMinutes } from "./workspaceSettings.js";
 
 /**
@@ -150,8 +150,11 @@ export async function handOffToHuman(
   leadId: string,
   reason: HandoffReason,
   note?: string,
-  /** agent_function: the notify_handoff hook; agent_line: Express spotted Riya's handoff line (handoffWatch). */
-  source: "agent_function" | "agent_line" = "agent_function",
+  /**
+   * agent_function: the notify_handoff hook; agent_line: Express spotted Riya's handoff line; buyer_words: the
+   * buyer asked for a person and Riya didn't hand over (both in handoffWatch).
+   */
+  source: "agent_function" | "agent_line" | "buyer_words" = "agent_function",
 ): Promise<{ escalationId: string | null }> {
   const lead = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
   await prisma.event.create({ data: { leadId, type: "human.handoff", payload: { reason, note: note ?? null, source } } });
@@ -161,7 +164,11 @@ export async function handOffToHuman(
   return { escalationId: esc?.id ?? null };
 }
 
-export type AckResult = { ok: true; escalationId: string; leadId: string; already: boolean } | { ok: false; error: "not_found" };
+export type AckResult =
+  | { ok: true; escalationId: string; leadId: string; already: boolean }
+  | { ok: false; error: "not_found" }
+  /** The rep has more than one open card and the ack didn't say which buyer: ask, don't guess. */
+  | { ok: false; error: "which_lead"; leads: { name: string; phoneEnd: string }[] };
 
 /** The rep called the buyer. Closes this escalation and any still-open one for the same lead. */
 export async function ackEscalation(escalationId: string, via: "whatsapp" | "web"): Promise<AckResult> {
@@ -180,16 +187,34 @@ export async function ackEscalation(escalationId: string, via: "whatsapp" | "web
   return { ok: true, escalationId: esc.id, leadId: esc.leadId, already: false };
 }
 
-/** WhatsApp ack: the rep's phone, and the lead's phone when the card's button carries it. */
+/**
+ * WhatsApp ack: the rep's phone, and the lead's phone when the card's button carries it. `leadPhone` is a full
+ * E.164 number or just its last digits (4+), which is what the rep sees when asked "which buyer?".
+ */
 export async function ackByPhones(repPhone: string, leadPhone?: string): Promise<AckResult> {
   const rep = await prisma.rep.findUnique({ where: { phone: repPhone } });
   if (!rep) return { ok: false, error: "not_found" };
-  const esc = await prisma.escalation.findFirst({
-    where: { repId: rep.id, status: { in: ["PENDING", "ESCALATED"] }, ...(leadPhone ? { lead: { phone: leadPhone } } : {}) },
+  const open = await prisma.escalation.findMany({
+    where: {
+      repId: rep.id,
+      status: { in: ["PENDING", "ESCALATED"] },
+      ...(leadPhone ? { lead: { phone: leadPhone.startsWith("+") ? leadPhone : { endsWith: leadPhone } } } : {}),
+    },
     orderBy: { createdAt: "desc" },
+    include: { lead: { select: { id: true, firstName: true, phone: true } } },
+    take: 20,
   });
-  if (!esc) return { ok: false, error: "not_found" };
-  return ackEscalation(esc.id, "whatsapp");
+  if (open.length === 0) return { ok: false, error: "not_found" };
+  // Several buyers match (no lead phone, or last digits that fit two): acking the newest could close the wrong card.
+  const leads = new Map(open.map((e) => [e.lead.id, e.lead]));
+  if (leads.size > 1) {
+    return {
+      ok: false,
+      error: "which_lead",
+      leads: [...leads.values()].map((l) => ({ name: l.firstName ?? "Buyer", phoneEnd: l.phone.slice(-4) })),
+    };
+  }
+  return ackEscalation(open[0]!.id, "whatsapp");
 }
 
 /**
@@ -210,7 +235,7 @@ async function callBuyerAfterNoAck(leadId: string, now: Date): Promise<void> {
     const already = await prisma.event.findFirst({
       where: {
         leadId,
-        type: { in: ["call.started", "call.failed", "call.logged"] },
+        type: { in: ["call.started", "call.failed", "call.logged", "call.deferred"] },
         createdAt: { gte: new Date(now.getTime() - NO_ACK_CALL_WINDOW_MS) },
         payload: { path: ["via"], equals: "rep_no_ack" },
       },
@@ -219,7 +244,8 @@ async function callBuyerAfterNoAck(leadId: string, now: Date): Promise<void> {
     if (already) return;
     const lead = await prisma.lead.findUnique({ where: { id: leadId } });
     if (!lead) return;
-    const call = await startNoReplyCall(lead, "rep_no_ack");
+    const call = await startNoReplyCall(lead, "rep_no_ack", now);
+    if (call.outcome === "deferred" && call.until) await holdNoAckCall(lead.id, call.until);
     logger.info({ leadId, outcome: call.outcome }, "no rep acked in time: voice call to the buyer");
   } catch (err) {
     logger.error({ err, leadId }, "voice call after no rep ack failed");
@@ -228,24 +254,53 @@ async function callBuyerAfterNoAck(leadId: string, now: Date): Promise<void> {
 
 export async function escalateDue(now = new Date()): Promise<number> {
   const due = await prisma.escalation.findMany({ where: { status: "PENDING", dueAt: { lt: now } }, include: { rep: true }, take: 50 });
+  const backup = await pickRep(true);
+  const dueMs = await windowMs();
   let moved = 0;
   for (const esc of due) {
-    const claimed = await prisma.escalation.updateMany({ where: { id: esc.id, status: "PENDING" }, data: { status: "ESCALATED" } });
-    if (claimed.count === 0) continue;
+    let step: Awaited<ReturnType<typeof timeOut>>;
+    try {
+      step = await timeOut(esc, esc.rep.isBackup ? null : backup, new Date(now.getTime() + dueMs));
+    } catch (err) {
+      // The lead got a fresh PENDING escalation between our check and our insert: retry next tick.
+      if (isUniqueViolation(err)) continue;
+      throw err;
+    }
+    if (!step) continue;
     moved++;
-    await prisma.event.create({ data: { leadId: esc.leadId, type: "escalation.timeout", payload: { escalationId: esc.id, rep: esc.rep.name } } });
+    await prisma.event.create({ data: { leadId: esc.leadId, type: "escalation.timeout", payload: { escalationId: esc.id, rep: esc.rep.name, ...(step.skip ? { backupSkipped: step.skip } : {}) } } });
+    // Acked meanwhile or opted out: the buyer is handled (or wants nothing), so no call and no backup card.
+    if (step.skip === "acked" || step.skip === "closed") continue;
     await callBuyerAfterNoAck(esc.leadId, now);
-
-    const backup = esc.rep.isBackup ? null : await pickRep(true);
-    if (!backup || backup.id === esc.repId) continue;
-    const next = await createOnce({
-      data: { leadId: esc.leadId, repId: backup.id, dueAt: new Date(now.getTime() + (await windowMs())) },
-      include: { rep: true, lead: true },
-    });
-    // A new save or handoff already opened a fresh escalation for this lead; its rep has the card.
-    if (!next) continue;
-    await prisma.event.create({ data: { leadId: esc.leadId, type: "escalation.backup", payload: { escalationId: next.id, rep: backup.name } } });
-    await sendCard(next);
+    if (!step.next) continue;
+    await prisma.event.create({ data: { leadId: esc.leadId, type: "escalation.backup", payload: { escalationId: step.next.id, rep: step.next.rep.name } } });
+    await sendCard(step.next);
   }
   return moved;
+}
+
+/**
+ * One transaction: mark this escalation ESCALATED and, when the backup rep should get the card, open theirs.
+ * A crash can no longer leave a timed-out escalation with no backup. Null when another tick claimed it first.
+ * Skips the backup when the lead was acked since this escalation opened, has opted out or gone junk, or
+ * already has another PENDING escalation (a newer save or handoff opened one).
+ */
+async function timeOut(
+  esc: Escalation,
+  backup: Rep | null,
+  dueAt: Date,
+): Promise<{ next: (Escalation & { rep: Rep; lead: Lead }) | null; skip?: "acked" | "closed" | "open" | "no_backup" } | null> {
+  return prisma.$transaction(async (tx) => {
+    const claimed = await tx.escalation.updateMany({ where: { id: esc.id, status: "PENDING" }, data: { status: "ESCALATED" } });
+    if (claimed.count === 0) return null;
+    const lead = await tx.lead.findUnique({ where: { id: esc.leadId }, select: { stage: true } });
+    if (!lead || lead.stage === "OPTOUT" || lead.stage === "JUNK") return { next: null, skip: "closed" as const };
+    const acked = await tx.escalation.findFirst({ where: { leadId: esc.leadId, status: "ACKED", ackedAt: { gte: esc.createdAt } }, select: { id: true } });
+    if (acked) return { next: null, skip: "acked" as const };
+    if (!backup || backup.id === esc.repId) return { next: null, skip: "no_backup" as const };
+    const open = await tx.escalation.findFirst({ where: { leadId: esc.leadId, status: "PENDING" }, select: { id: true } });
+    if (open) return { next: null, skip: "open" as const };
+    const next = await tx.escalation.create({ data: { leadId: esc.leadId, repId: backup.id, dueAt }, include: { rep: true, lead: true } });
+    return { next };
+  });
 }

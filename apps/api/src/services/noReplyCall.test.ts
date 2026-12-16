@@ -21,6 +21,7 @@ vi.mock("../lib/kipps.js", async (orig) => ({ ...(await orig<typeof import("../l
 
 const { startNoReplyCall } = await import("./followUpService.js");
 const { KippsError } = await import("../lib/kipps.js");
+const { env } = await import("../env.js");
 
 const lead = {
   id: "lead-1",
@@ -56,5 +57,23 @@ describe("startNoReplyCall", () => {
   it("opted-out or junk leads are never called", async () => {
     expect((await startNoReplyCall({ ...lead, stage: "OPTOUT" }, "test")).outcome).toBe("not_callable");
     expect(k.phoneCall).not.toHaveBeenCalled();
+  });
+
+  it("at night the buyer is not called: no call, no notice, and the time it may go is on the timeline", async () => {
+    const saved = { start: env.CALL_START_HOUR, end: env.CALL_END_HOUR };
+    Object.assign(env, { CALL_START_HOUR: 9, CALL_END_HOUR: 21 });
+    try {
+      const night = new Date("2026-12-16T22:30:00+05:30");
+      const r = await startNoReplyCall(lead, "rep_no_ack", night);
+      expect(r).toMatchObject({ outcome: "deferred", until: new Date("2026-12-17T09:00:00+05:30") });
+      expect(k.phoneCall).not.toHaveBeenCalled();
+      expect(k.sendTemplate).not.toHaveBeenCalled();
+      expect(eventTypes()).toEqual(["call.deferred"]);
+
+      k.phoneCall.mockResolvedValueOnce({ id: "call-2" });
+      expect((await startNoReplyCall(lead, "rep_no_ack", new Date("2026-12-17T09:00:00+05:30"))).outcome).toBe("started");
+    } finally {
+      Object.assign(env, { CALL_START_HOUR: saved.start, CALL_END_HOUR: saved.end });
+    }
   });
 });

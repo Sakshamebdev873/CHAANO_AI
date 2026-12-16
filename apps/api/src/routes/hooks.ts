@@ -123,11 +123,24 @@ hooksRouter.post("/hooks/kipps/rep-ack", async (req, res) => {
   const body = repAckSchema.parse(req.body ?? {});
   const rep = normalizePhone(body.rep_phone);
   const lead = body.lead_phone ? normalizePhone(body.lead_phone) : undefined;
+  // "which buyer?" is answered with the last digits the rep was shown, e.g. "3746".
+  const digits = (body.lead_phone ?? "").replace(/\D/g, "");
+  const leadPhone = lead?.ok ? lead.e164 : digits.length >= 4 ? digits : undefined;
   if (!rep.ok) {
     res.status(422).json({ ok: false, error: "invalid_phone" });
     return;
   }
-  const result = await ackByPhones(rep.e164, lead?.ok ? lead.e164 : undefined);
+  const result = await ackByPhones(rep.e164, leadPhone);
+  if (!result.ok && result.error === "which_lead") {
+    const list = result.leads.map((l) => `${l.name} (…${l.phoneEnd})`).join(", ");
+    res.status(409).json({
+      ok: false,
+      error: "which_lead",
+      leads: result.leads,
+      next: `ask the rep which buyer they called: ${list}. Then call rep_ack again with that buyer's last 4 digits as lead_phone.`,
+    });
+    return;
+  }
   if (!result.ok) {
     res.status(404).json({ ok: false, error: "no_open_escalation" });
     return;

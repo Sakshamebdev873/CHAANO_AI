@@ -22,6 +22,7 @@ vi.mock("../lib/prisma.js", () => ({ prisma: db }));
 vi.mock("../lib/kipps.js", async (orig) => ({ ...(await orig<typeof import("../lib/kipps.js")>()), kipps: k }));
 
 const { startNoReplyCall, demoCallTo } = await import("./followUpService.js");
+const { env } = await import("../env.js");
 
 const lead = {
   id: "lead-1",
@@ -50,5 +51,15 @@ describe("startNoReplyCall with DEMO_CALL_TO", () => {
   it("a simulated lead can be called in the demo (it rings your phone); opted-out still cannot", async () => {
     expect((await startNoReplyCall({ ...lead, isSimulated: true, consentAt: null }, "demo")).outcome).toBe("started");
     expect((await startNoReplyCall({ ...lead, stage: "OPTOUT" }, "demo")).outcome).toBe("not_callable");
+  });
+
+  it("rings the demo phone at night too: calling hours protect buyers, and it's your own phone", async () => {
+    const saved = { start: env.CALL_START_HOUR, end: env.CALL_END_HOUR };
+    Object.assign(env, { CALL_START_HOUR: 9, CALL_END_HOUR: 21 });
+    try {
+      expect((await startNoReplyCall(lead, "rep_no_ack", new Date("2026-12-16T23:00:00+05:30"))).outcome).toBe("started");
+    } finally {
+      Object.assign(env, { CALL_START_HOUR: saved.start, CALL_END_HOUR: saved.end });
+    }
   });
 });

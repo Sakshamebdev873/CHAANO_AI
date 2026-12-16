@@ -134,3 +134,46 @@ export function enqueueKippsSync(leadIds: string[]): void {
 export function refreshKippsContact(leadId: string, extraTags: readonly string[] = []): void {
   track(syncLeadToKipps(leadId, { contactOnly: true, extraTags }), "kipps contact refresh");
 }
+
+/** A failed first sync is retried this many times, waiting RETRY_BASE_MS, then 2×, 4× after each failure. */
+export const SYNC_RETRIES = 3;
+const RETRY_BASE_MS = 5 * 60_000;
+/** Leads older than this are left alone: a lead nobody reached for a day needs a person, not a retry loop. */
+const RETRY_MAX_AGE_MS = 24 * 60 * 60_000;
+const FAILED_TYPES = ["kipps.upsert.failed", "kipps.workflow.failed"];
+
+/**
+ * Worker step: a new lead whose first push to Kipps failed (Kipps down, a timeout) never reached WhatsApp,
+ * and nothing tried again. Retry it with backoff, a few times, within a day of the lead coming in. The
+ * normal sync rules still apply (consent, junk, simulated), and a successful retry sends the opener as usual.
+ */
+export async function retryFailedSyncs(now = new Date()): Promise<number> {
+  if (!kipps.isConfigured()) return 0;
+  const leads = await prisma.lead.findMany({
+    where: {
+      kippsSyncedAt: null,
+      consentAt: { not: null },
+      isSimulated: false,
+      stage: { notIn: ["JUNK", "OPTOUT"] },
+      createdAt: { gte: new Date(now.getTime() - RETRY_MAX_AGE_MS) },
+      events: { some: { type: { in: FAILED_TYPES } } },
+    },
+    select: { id: true, events: { where: { type: { in: FAILED_TYPES } }, select: { createdAt: true }, orderBy: { createdAt: "desc" } } },
+    take: 20,
+  });
+  let retried = 0;
+  for (const lead of leads) {
+    // One failed attempt can log two events (contact and workflow): count attempts a minute apart or more.
+    const attempts = lead.events.filter((e, i, all) => i === 0 || all[i - 1]!.createdAt.getTime() - e.createdAt.getTime() > 60_000).length;
+    if (attempts > SYNC_RETRIES) continue;
+    const last = lead.events[0]!.createdAt.getTime();
+    if (now.getTime() - last < RETRY_BASE_MS * 2 ** (attempts - 1)) continue;
+    const outcome = await syncLeadToKipps(lead.id).catch((err: unknown) => {
+      logger.error({ err, leadId: lead.id }, "sync retry crashed");
+      return "failed" as const;
+    });
+    await prisma.event.create({ data: { leadId: lead.id, type: "kipps.retry", payload: { attempt: attempts, outcome } } });
+    retried++;
+  }
+  return retried;
+}

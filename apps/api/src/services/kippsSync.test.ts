@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 process.env.DATABASE_URL ??= "postgresql://unused@localhost/unused";
 
 const db = vi.hoisted(() => ({
-  lead: { findUnique: vi.fn(), update: vi.fn(async () => ({})) },
+  lead: { findUnique: vi.fn(), update: vi.fn(async () => ({})), findMany: vi.fn(async () => [] as unknown[]) },
   event: { create: vi.fn(async () => ({})), findFirst: vi.fn() },
 }));
 const k = vi.hoisted(() => ({
@@ -19,7 +19,7 @@ vi.mock("../lib/prisma.js", () => ({ prisma: db }));
 vi.mock("../lib/kipps.js", async (orig) => ({ ...(await orig<typeof import("../lib/kipps.js")>()), kipps: k }));
 vi.mock("./followUpService.js", () => ({ sendLeadOpener: vi.fn(async () => "skipped:not_new") }));
 
-const { syncLeadToKipps } = await import("./kippsSync.js");
+const { retryFailedSyncs, syncLeadToKipps } = await import("./kippsSync.js");
 
 const lead = {
   id: "lead-1",
@@ -57,5 +57,32 @@ describe("syncLeadToKipps: workflow runs once per lead", () => {
     db.event.findFirst.mockResolvedValue(null);
     await syncLeadToKipps("lead-1");
     expect(db.event.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { leadId: "lead-1", type: "kipps.workflow" } }));
+  });
+});
+
+describe("retryFailedSyncs: a new lead whose first push to Kipps failed", () => {
+  const NOW = new Date("2026-12-16T10:00:00Z");
+  const ago = (min: number) => ({ createdAt: new Date(NOW.getTime() - min * 60_000) });
+
+  it("is retried once the backoff has passed, and the retry is on the timeline", async () => {
+    db.lead.findMany.mockResolvedValueOnce([{ id: "lead-1", events: [ago(6)] }]);
+    expect(await retryFailedSyncs(NOW)).toBe(1);
+    expect(k.upsertContact).toHaveBeenCalledTimes(1);
+    expect(db.event.create).toHaveBeenCalledWith({ data: { leadId: "lead-1", type: "kipps.retry", payload: { attempt: 1, outcome: "synced" } } });
+  });
+
+  it("waits longer after each failure: 5, 10, 20 minutes", async () => {
+    db.lead.findMany.mockResolvedValueOnce([
+      { id: "too-soon", events: [ago(3)] },
+      // two attempts (contact + workflow failures of one attempt count once): needs 10 min
+      { id: "second-too-soon", events: [ago(8), { createdAt: new Date(NOW.getTime() - 8 * 60_000 - 1000) }, ago(20)] },
+    ]);
+    expect(await retryFailedSyncs(NOW)).toBe(0);
+    expect(k.upsertContact).not.toHaveBeenCalled();
+  });
+
+  it("gives up after 3 retries", async () => {
+    db.lead.findMany.mockResolvedValueOnce([{ id: "lead-1", events: [ago(100), ago(200), ago(300), ago(400)] }]);
+    expect(await retryFailedSyncs(NOW)).toBe(0);
   });
 });
