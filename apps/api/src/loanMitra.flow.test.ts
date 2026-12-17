@@ -44,6 +44,21 @@ describe.skipIf(!run)("Loan Mitra (db)", { timeout: 30_000 }, () => {
     expect(await prisma.lead.findUniqueOrThrow({ where: { phone: PHONE } })).toMatchObject({ monthlyIncome: 150_000, affordability: "stretch" });
   });
 
+  it("asked the price: the Sach Sheet line with RERA; unknown BHK: none", async () => {
+    const none = await save({ wants_cost_sheet: true });
+    expect(none.body.cost_sheet).toBeUndefined();
+    const res = await save({ bhk: "2 BHK", wants_cost_sheet: "yes" });
+    expect(res.body.cost_sheet).toContain("All-in ~₹77L–₹91L");
+    expect(res.body.cost_sheet).toContain("RERA ");
+    expect(res.body.next).toContain("cost sheet word for word");
+  });
+
+  it("no budget: Loan Mitra checks against the lowest price of their BHK", async () => {
+    await save({ bhk: "3 BHK", monthly_income: "2 lakh", savings: "10 lakh" });
+    // ₹98L: loan 80% = ₹78.4L, down payment ₹19.6L, ₹10L saved → ₹9.6L short (under 10%: stretch).
+    expect(await prisma.lead.findUniqueOrThrow({ where: { phone: PHONE } })).toMatchObject({ affordability: "stretch", downPaymentGapInr: 960_000 });
+  });
+
   it("'pata nahi' or a bare '90': no nonsense", async () => {
     const res = await save({ budget: "85 lakh", monthly_income: "pata nahi" });
     expect(res.body.loan_check).toBeUndefined();

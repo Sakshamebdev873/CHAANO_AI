@@ -93,6 +93,8 @@ export const qualificationPayloadSchema = z
     monthly_income: text,
     existing_emi: text,
     savings: text,
+    /** The buyer asked the price or the total cost: the reply carries the Sach Sheet (all-in cost) line. */
+    wants_cost_sheet: flag,
     /** After the visit: what the buyer did not like ("bahut mehenga hai"). */
     objection: text.transform((s) => s?.slice(0, 300)),
     /** broker / rent / commercial / other_city / student / job_seeker / competitor / optout */

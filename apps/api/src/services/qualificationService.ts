@@ -1,6 +1,9 @@
 import {
   DEMO_PROJECT,
   FAMILY_DECISION,
+  costSheet,
+  costSheetText,
+  unitFor,
   type LoanCheck,
   loanCheck,
   loanCheckText,
@@ -20,6 +23,7 @@ import {
   whyHot,
 } from "@chhaano/shared";
 import type { Lead, Prisma, QualSource, Stage } from "../generated/prisma/client.js";
+import { env } from "../env.js";
 import { reserve } from "../lib/background.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
@@ -36,6 +40,8 @@ export interface SaveResult {
   stage: Stage;
   whyHot: string;
   kippsTier: Tier | null;
+  /** Sach Sheet line for Riya (all-in cost with RERA), when the buyer asked the price and the BHK is known. */
+  costSheet?: string;
   /** Loan Mitra's line for Riya, when this save carried income, EMIs or savings. */
   loanCheck?: string;
   /** The save carried a question the agent could not answer: noted for the expert, or already noted. */
@@ -283,6 +289,8 @@ async function scoreAndPersist(
     : { tier: result.tier, score: result.score, whyHot: why };
   const noted = q.open_question ? { openQuestion: openQuestion ? ("noted" as const) : ("already_noted" as const) } : {};
   const said = loan && (q.monthly_income || q.existing_emi || q.savings) ? { loanCheck: loanCheckText(loan.check) } : {};
+  const sheet = q.wants_cost_sheet ? costSheet(q.bhk ?? lead.bhk) : null;
+  if (sheet) Object.assign(said, { costSheet: costSheetText(sheet, env.PROJECT_RERA, env.PROJECT_POSSESSION) });
   return { result: { leadId: lead.id, created, ...shown, stage, kippsTier: theirs, ...noted, ...said }, persisted };
 }
 
@@ -303,8 +311,8 @@ function loanFor(
   return { check, fits: check.fits, income, emi, savings };
 }
 
-export function loanPrice(budget: string | null | undefined, _bhk: string | null | undefined): number {
-  return parseBudgetInr(budget) ?? DEMO_PROJECT.budgetMinInr;
+export function loanPrice(budget: string | null | undefined, bhk: string | null | undefined): number {
+  return parseBudgetInr(budget) ?? unitFor(bhk)?.priceMinInr ?? DEMO_PROJECT.budgetMinInr;
 }
 
 /** False when this lead already has the same open question (the agent often repeats a save). */

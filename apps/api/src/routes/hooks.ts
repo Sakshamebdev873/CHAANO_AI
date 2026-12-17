@@ -77,7 +77,8 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
     ...(result.openQuestion ? { open_question: result.openQuestion } : {}),
     ...(call ? { call } : {}),
     ...(result.loanCheck ? { loan_check: result.loanCheck } : {}),
-    next: nextStep(result.tier, dates, family?.message, result.openQuestion, call, result.loanCheck),
+    ...(result.costSheet ? { cost_sheet: result.costSheet } : {}),
+    next: nextStep(result.tier, dates, family?.message, result.openQuestion, call, result.loanCheck, result.costSheet),
   });
 });
 
@@ -92,9 +93,12 @@ export function nextStep(
   openQuestion?: "noted" | "already_noted",
   call?: string,
   loanCheckLine?: string,
+  costSheetLine?: string,
 ): string {
   if (tier === "JUNK") return "junk: thank them politely and close the chat";
   const steps: string[] = [];
+  if (costSheetLine) steps.push(`Send the buyer this cost sheet word for word: ${JSON.stringify(costSheetLine)}`);
+  else steps.push("If the buyer asks the price or total cost, set wants_cost_sheet=true (with bhk) in save_qualification.");
   if (loanCheckLine) steps.push(`Tell the buyer the loan_check text word for word: ${JSON.stringify(loanCheckLine)}`);
   if (call === "calling now") steps.push('call requested: say "Ji, hamari AI assistant abhi aapko call karegi."');
   else if (call) steps.push('call requested at night: say "Ji, hamari AI assistant kal subah 9 baje ke baad aapko call karegi."');

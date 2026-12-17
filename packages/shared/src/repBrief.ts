@@ -3,7 +3,7 @@ import { parseBudgetInr } from "./kipps";
 /** ₹ amounts the way a rep reads them: ₹85L, ₹1.2Cr, ₹54k. */
 export function formatInr(n: number): string {
   const round1 = (x: number) => String(Math.round(x * 10) / 10);
-  if (n >= 1e7) return `₹${round1(n / 1e7)}Cr`;
+  if (n >= 1e7) return `₹${Math.round(n / 1e5) / 100}Cr`; // ₹1.18Cr, ₹1.2Cr
   if (n >= 1e5) return `₹${round1(n / 1e5)}L`;
   if (n >= 1e3) return `₹${Math.round(n / 1e3)}k`;
   return `₹${Math.round(n)}`;
