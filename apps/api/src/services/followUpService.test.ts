@@ -11,6 +11,8 @@ Object.assign(process.env, {
   VISIT_DAY_HOURS: "2",
   VISIT_NOSHOW_MINUTES: "60",
   VISIT_FEEDBACK_HOURS: "3",
+  FOLLOWUP_WINDOW_DAYS: "7",
+  OPTIN_ASK_DAYS: "6",
   PROJECT_NAME: "Demo Heights",
   PROJECT_ADDRESS: "Survey No. 12, Wakad, Pune 411057",
   PROJECT_RERA: "P52100000000",
@@ -176,5 +178,25 @@ describe("agentDateHints", () => {
 
   it("just before midnight UTC is already the next day in IST", () => {
     expect(mod.agentDateHints(undefined, new Date("2026-12-15T19:00:00Z")).today).toBe("2026-12-16 (Wednesday)");
+  });
+});
+
+describe("promoAllowed (7-day window)", () => {
+  const created = new Date("2026-12-01T06:30:00Z");
+  const day = (n: number) => new Date(created.getTime() + n * 86_400_000);
+  const lead = { createdAt: created, lastInboundAt: null, followUpOptIn: null };
+  it("inside 7 days of the buyer's last word: yes; after: no", () => {
+    expect(mod.promoAllowed(lead, day(6))).toBe(true);
+    expect(mod.promoAllowed(lead, day(8))).toBe(false);
+  });
+  it("counts from their latest message", () => {
+    expect(mod.promoAllowed({ ...lead, lastInboundAt: day(5) }, day(11))).toBe(true);
+  });
+  it("opted in: any time; opted out: never", () => {
+    expect(mod.promoAllowed({ ...lead, followUpOptIn: true }, day(30))).toBe(true);
+    expect(mod.promoAllowed({ ...lead, followUpOptIn: false }, day(1))).toBe(false);
+  });
+  it("updates_optin is asked 6 days after the last word", () => {
+    expect(mod.followUpDue("updates_optin", { visitSlot: null, createdAt: created, lastInboundAt: null }, day(1))?.getTime()).toBe(day(6).getTime());
   });
 });

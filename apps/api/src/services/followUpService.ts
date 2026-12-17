@@ -22,13 +22,36 @@ export type TemplateKind =
   | "call_offer"
   | "visit_day"
   | "visit_missed"
-  | "visit_feedback";
+  | "visit_feedback"
+  | "updates_optin";
 /**
  * Follow-ups the worker runs when due. call_offer asks a buyer who never replied whether they want a call
  * (no AI call without the buyer asking: TRAI). no_reply_call is the old automatic call: rows still in the
  * DB now send call_offer too.
  */
-type Planned = Extract<TemplateKind, "visit_reminder" | "warm_nurture" | "call_offer" | "visit_day" | "visit_feedback"> | "no_reply_call" | "visit_check";
+type Planned =
+  | Extract<TemplateKind, "visit_reminder" | "warm_nurture" | "call_offer" | "visit_day" | "visit_feedback" | "updates_optin">
+  | "no_reply_call"
+  | "visit_check";
+
+/**
+ * Promotional follow-ups (TRAI): only within FOLLOWUP_WINDOW_DAYS of the buyer's last message, unless they
+ * opted in to updates. Visit messages are the buyer's own booking (utility) and are never held back.
+ */
+const PROMO_KINDS = new Set(["warm_nurture", "call_offer", "no_reply_call", "updates_optin"]);
+
+const DAY_MS = 86_400_000;
+
+/** The buyer's last word to us: their latest message or tap, else the enquiry itself. */
+const lastHeard = (lead: Partial<Pick<Lead, "lastInboundAt" | "createdAt">>) =>
+  Math.max(lead.lastInboundAt?.getTime() ?? 0, lead.createdAt?.getTime() ?? 0);
+
+/** May a promotional message go to this lead now? Opted in = yes; opted out = never; else within the window. */
+export function promoAllowed(lead: Pick<Lead, "followUpOptIn" | "lastInboundAt" | "createdAt">, now = new Date()): boolean {
+  if (lead.followUpOptIn === true) return true;
+  if (lead.followUpOptIn === false) return false;
+  return now.getTime() - lastHeard(lead) <= env.FOLLOWUP_WINDOW_DAYS * DAY_MS;
+}
 
 /** The visit-day sequence: buttons on the day, a no-show check after the slot, "kaisa laga?" after a visit. */
 const VISIT_KINDS = ["visit_reminder", "visit_day", "visit_check", "visit_feedback"] as const;
@@ -48,6 +71,7 @@ const templateName: Record<TemplateKind, () => string | undefined> = {
   visit_day: () => env.KIPPS_VISIT_DAY_TEMPLATE,
   visit_missed: () => env.KIPPS_VISIT_MISSED_TEMPLATE,
   visit_feedback: () => env.KIPPS_VISIT_FEEDBACK_TEMPLATE,
+  updates_optin: () => env.KIPPS_OPTIN_TEMPLATE,
 };
 
 const IST_OFFSET_MIN = 330;
@@ -190,6 +214,7 @@ export function templateParams(
     case "call_offer":
     case "visit_missed":
     case "visit_feedback":
+    case "updates_optin":
       return [name, env.PROJECT_NAME];
     case "visit_day":
       return [name, lead.visitSlot ? timeText(lead.visitSlot) : (lead.visitSlotText ?? ""), env.PROJECT_NAME, env.PROJECT_ADDRESS];
@@ -197,7 +222,7 @@ export function templateParams(
 }
 
 /** When a planned follow-up is due, or null when it should not be planned at all. */
-export function followUpDue(kind: Planned, lead: Pick<Lead, "visitSlot">, now = new Date()): Date | null {
+export function followUpDue(kind: Planned, lead: Pick<Lead, "visitSlot"> & Partial<Pick<Lead, "lastInboundAt" | "createdAt">>, now = new Date()): Date | null {
   const demo = env.FOLLOWUP_DEMO_MINUTES;
   if (demo) {
     // Demo: the visit-day sequence fires in order, N minutes apart, whatever the slot says.
@@ -206,6 +231,8 @@ export function followUpDue(kind: Planned, lead: Pick<Lead, "visitSlot">, now = 
   }
   if (kind === "no_reply_call" || kind === "call_offer") return new Date(now.getTime() + env.NO_REPLY_CALL_MINUTES * 60_000);
   if (kind === "warm_nurture") return new Date(now.getTime() + env.NURTURE_DELAY_HOURS * 3_600_000);
+  // A day before the 7-day window closes: "updates chahiye?"
+  if (kind === "updates_optin") return new Date(Math.max(now.getTime(), (lastHeard(lead) || now.getTime()) + env.OPTIN_ASK_DAYS * DAY_MS));
   if (!lead.visitSlot || lead.visitSlot.getTime() <= now.getTime()) return null;
   const slot = lead.visitSlot.getTime();
   if (kind === "visit_check") return new Date(slot + env.VISIT_NOSHOW_MINUTES * 60_000);
@@ -238,6 +265,7 @@ export async function stoppedOnWhatsApp(lead: Lead): Promise<boolean> {
   const moved = await prisma.lead.updateMany({ where: { id: lead.id, stage: { not: "OPTOUT" } }, data: { stage: "OPTOUT", tier: "JUNK" } });
   if (moved.count > 0) {
     await prisma.event.create({ data: { leadId: lead.id, type: "lead.optout", payload: { source: "whatsapp_stop", at: at.toISOString() } } });
+    await recordConsent(lead.id, "optout", "whatsapp_stop", { at: at.toISOString() });
   }
   return true;
 }
@@ -471,6 +499,10 @@ export async function afterQualification(before: Lead, after: Lead, now = new Da
     for (const kind of VISIT_KINDS) await plan(after, kind, now);
   }
   if (after.tier === "WARM" && before.tier !== "WARM") await plan(after, "warm_nurture", now);
+  // Not buying soon: before the 7-day window closes, ask whether they want updates (once, if never answered).
+  if ((after.tier === "WARM" || after.tier === "COLD") && before.tier !== after.tier && after.followUpOptIn == null) {
+    await plan(after, "updates_optin", now);
+  }
 }
 
 const FEEDBACK_WHY: Record<string, string> = {
@@ -544,6 +576,25 @@ export async function sendDueFollowUps(now = new Date()): Promise<number> {
       await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: stale } });
       await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind: f.kind, reason: stale } } });
       continue;
+    }
+
+    if (PROMO_KINDS.has(f.kind) && !promoAllowed(lead, now)) {
+      await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: "outside_7_day_window" } });
+      await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind: f.kind, reason: "outside_7_day_window" } } });
+      continue;
+    }
+
+    if (f.kind === "updates_optin") {
+      // Already answered: nothing to ask. Heard from the buyer since it was planned: ask later, before the new window ends.
+      if (lead.followUpOptIn != null) {
+        await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: "already_answered" } });
+        continue;
+      }
+      const askAt = lastHeard(lead) + env.OPTIN_ASK_DAYS * DAY_MS;
+      if (!env.FOLLOWUP_DEMO_MINUTES && askAt > now.getTime() + 60_000) {
+        await prisma.followUp.update({ where: { id: f.id }, data: { status: "PENDING", dueAt: new Date(askAt) } });
+        continue;
+      }
     }
 
     if (f.kind === "call_offer" || f.kind === "no_reply_call") {

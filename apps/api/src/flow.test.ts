@@ -1,7 +1,7 @@
 // Integration tests for qualification → tier → escalation → ack, against a real Postgres.
 // Run with: DB_TESTS=1 pnpm test
 import request from "supertest";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { createApp } from "./app.js";
 import { drain } from "./lib/background.js";
 import { prisma } from "./lib/prisma.js";
@@ -158,17 +158,27 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
   });
 
   it("warm lead: nurture planned once, the worker sends it when due", async () => {
+    const demo = env.FOLLOWUP_DEMO_MINUTES;
+    Object.assign(env, { FOLLOWUP_DEMO_MINUTES: undefined }); // a local .env may set the demo timer
+    onTestFinished(() => {
+      Object.assign(env, { FOLLOWUP_DEMO_MINUTES: demo });
+    });
     const warm = { phone: "+91 98123 40003", name: "Neha", budget: "85L", bhk: "2", locality: "Hinjewadi", timeline: "6 months", loan_status: "eligibility check chal raha", decision_maker: "self" };
     const res = await save(warm);
     expect(res.body.tier).toBe("WARM");
     await save({ phone: warm.phone, notes: "payment plan bhejo" });
-    const rows = await prisma.followUp.findMany({ where: { lead: { phone: "+919812340003" } } });
-    expect(rows.map((r) => [r.kind, r.status])).toEqual([["warm_nurture", "PENDING"]]);
+    const rows = await prisma.followUp.findMany({ where: { lead: { phone: "+919812340003" } }, orderBy: { dueAt: "asc" } });
+    // The nurture, and the "updates chahiye?" ask before the 7-day window closes.
+    expect(rows.map((r) => [r.kind, r.status])).toEqual([
+      ["warm_nurture", "PENDING"],
+      ["updates_optin", "PENDING"],
+    ]);
 
-    expect(await sendDueFollowUps(new Date(Date.now() + 10 * 86_400_000))).toBe(1);
+    // Day 4: the nurture (due after 72 h) is inside the 7-day window; the opt-in ask (day 6) is not due yet.
+    expect(await sendDueFollowUps(new Date(Date.now() + 4 * 86_400_000))).toBe(1);
     const after = await prisma.followUp.findUniqueOrThrow({ where: { id: rows[0]!.id } });
     expect(after.status).toBe("LOGGED"); // no Kipps key in tests: written to the timeline, not sent
-    expect(await sendDueFollowUps(new Date(Date.now() + 10 * 86_400_000))).toBe(0);
+    expect(await sendDueFollowUps(new Date(Date.now() + 4 * 86_400_000))).toBe(0);
   });
 
   it("an unknown phone becomes a WhatsApp-inbound lead", async () => {

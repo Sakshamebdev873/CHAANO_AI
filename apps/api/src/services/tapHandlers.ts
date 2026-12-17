@@ -2,6 +2,7 @@ import type { BuyerTap } from "@chhaano/shared";
 import type { Lead } from "../generated/prisma/client.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
+import { recordConsent } from "./consentService.js";
 import { sendArrivedNotice } from "./escalationService.js";
 import { callOnRequest, openFeedbackCard, planFeedbackCard } from "./followUpService.js";
 
@@ -41,6 +42,13 @@ export async function handleTap(lead: Lead, tap: BuyerTap, at: Date): Promise<vo
       // Liked it: the rep calls now to book. Otherwise the card waits for Riya's "kya pasand nahi aaya?" answer.
       if (feedback === "good") await openFeedbackCard(updated);
       else await planFeedbackCard(lead.id);
+      return;
+    }
+    case "optin_yes":
+    case "optin_no": {
+      const yes = tap === "optin_yes";
+      await prisma.lead.update({ where: { id: lead.id }, data: { followUpOptIn: yes } });
+      await recordConsent(lead.id, yes ? "updates_optin" : "updates_optout", "buyer_tap", { at: iso });
       return;
     }
     default:
