@@ -1,5 +1,6 @@
 import {
   FAMILY_DECISION,
+  objectionText,
   type QualificationPayload,
   type ScoreResult,
   type Tier,
@@ -16,7 +17,7 @@ import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { recordConsent } from "./consentService.js";
 import { openEscalation } from "./escalationService.js";
-import { afterQualification, parseVisitSlot } from "./followUpService.js";
+import { afterQualification, objectionSaved, parseVisitSlot } from "./followUpService.js";
 import { refreshKippsContact } from "./kippsSync.js";
 
 export interface SaveResult {
@@ -194,6 +195,9 @@ async function scoreAndPersist(
     ...(q.decision_maker && !familyAnswered ? { decisionMaker: q.decision_maker } : {}),
     ...(visitText ? { visitSlotText: visitText, visitSlot: parseVisitSlot(visitText) } : {}),
     ...(result.tier === "JUNK" ? { junkReason: `agent:${signals.disqualifier}` } : {}),
+    ...(q.objection ? { objection: objectionText(q.objection) ?? null } : {}),
+    // Every save is the buyer talking: the 7-day follow-up window restarts.
+    lastInboundAt: new Date(),
   };
 
   // The lock covers only the DB write: the next save for this phone needs this lead's new state, not this
@@ -241,6 +245,11 @@ async function scoreAndPersist(
   const persisted = written.then(async (updated) => {
     if (result.tier === "HOT" && stage !== "OPTOUT") await openEscalation(lead.id);
     await afterQualification(lead, updated).catch((err) => logger.error({ err, leadId: lead.id }, "follow-up planning failed"));
+    // "Pasand nahi aayi" → Riya asked why → this save carries it: the rep's card goes now, with the objection.
+    if (q.objection) {
+      await prisma.event.create({ data: { leadId: lead.id, type: "visit.objection", payload: { objection: updated.objection } } });
+      await objectionSaved(updated).catch((err) => logger.error({ err, leadId: lead.id }, "feedback card failed"));
+    }
     refreshKippsContact(lead.id);
   });
   release(written);

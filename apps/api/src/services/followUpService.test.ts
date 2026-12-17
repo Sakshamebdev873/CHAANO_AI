@@ -8,6 +8,9 @@ Object.assign(process.env, {
   VISIT_REMINDER_HOURS: "24",
   NURTURE_DELAY_HOURS: "72",
   NO_REPLY_CALL_MINUTES: "60",
+  VISIT_DAY_HOURS: "2",
+  VISIT_NOSHOW_MINUTES: "60",
+  VISIT_FEEDBACK_HOURS: "3",
   PROJECT_NAME: "Demo Heights",
   PROJECT_ADDRESS: "Survey No. 12, Wakad, Pune 411057",
   PROJECT_RERA: "P52100000000",
@@ -102,6 +105,13 @@ describe("templateParams", () => {
     expect(mod.templateParams("precall_notice", lead)).toEqual(["Rahul", "Demo Heights"]);
   });
 
+  it("visit_day: name, time, project, address; visit_missed / visit_feedback: name, project", () => {
+    const at = { ...lead, visitSlot: ist("2026-12-21T11:00:00") };
+    expect(mod.templateParams("visit_day", at)).toEqual(["Rahul", "11:00 AM", "Demo Heights", "Survey No. 12, Wakad, Pune 411057"]);
+    expect(mod.templateParams("visit_missed", at)).toEqual(["Rahul", "Demo Heights"]);
+    expect(mod.templateParams("visit_feedback", at)).toEqual(["Rahul", "Demo Heights"]);
+  });
+
   it("call_offer: name, project", () => {
     expect(mod.templateParams("call_offer", { ...lead, firstName: "Asha" })).toEqual(["Asha", "Demo Heights"]);
   });
@@ -131,6 +141,21 @@ describe("followUpDue", () => {
 
   it("call offer NO_REPLY_CALL_MINUTES after the opener", () => {
     expect(mod.followUpDue("call_offer", { visitSlot: null }, NOW)?.getTime()).toBe(NOW.getTime() + 60 * 60_000);
+  });
+
+  it("visit day 2 h before, no-show check 1 h after, feedback 3 h after the slot", () => {
+    const slot = { visitSlot: ist("2026-12-21T11:00:00") };
+    expect(mod.followUpDue("visit_day", slot, NOW)?.toISOString()).toBe(ist("2026-12-21T09:00:00").toISOString());
+    expect(mod.followUpDue("visit_check", slot, NOW)?.toISOString()).toBe(ist("2026-12-21T12:00:00").toISOString());
+    expect(mod.followUpDue("visit_feedback", slot, NOW)?.toISOString()).toBe(ist("2026-12-21T14:00:00").toISOString());
+  });
+
+  it("visit in an hour: visit_day now", () => {
+    expect(mod.followUpDue("visit_day", { visitSlot: new Date(NOW.getTime() + 3_600_000) }, NOW)?.getTime()).toBe(NOW.getTime());
+  });
+
+  it("a slot we could not read (\"Saturday shaam\"): no visit-day rows", () => {
+    for (const k of ["visit_day", "visit_check", "visit_feedback"] as const) expect(mod.followUpDue(k, { visitSlot: null }, NOW)).toBeNull();
   });
 
   it("nurture 72 h after turning warm", () => {

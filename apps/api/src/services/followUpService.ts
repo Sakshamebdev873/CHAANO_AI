@@ -13,13 +13,30 @@ import { recordConsent } from "./consentService.js";
  * A template whose env name is unset is written to the lead's timeline instead, like the rep card.
  */
 
-export type TemplateKind = "lead_opener" | "visit_confirmation" | "visit_reminder" | "warm_nurture" | "precall_notice" | "call_offer";
+export type TemplateKind =
+  | "lead_opener"
+  | "visit_confirmation"
+  | "visit_reminder"
+  | "warm_nurture"
+  | "precall_notice"
+  | "call_offer"
+  | "visit_day"
+  | "visit_missed"
+  | "visit_feedback";
 /**
  * Follow-ups the worker runs when due. call_offer asks a buyer who never replied whether they want a call
  * (no AI call without the buyer asking: TRAI). no_reply_call is the old automatic call: rows still in the
  * DB now send call_offer too.
  */
-type Planned = Extract<TemplateKind, "visit_reminder" | "warm_nurture" | "call_offer"> | "no_reply_call";
+type Planned = Extract<TemplateKind, "visit_reminder" | "warm_nurture" | "call_offer" | "visit_day" | "visit_feedback"> | "no_reply_call" | "visit_check";
+
+/** The visit-day sequence: buttons on the day, a no-show check after the slot, "kaisa laga?" after a visit. */
+const VISIT_KINDS = ["visit_reminder", "visit_day", "visit_check", "visit_feedback"] as const;
+const isVisitKind = (k: string) => (VISIT_KINDS as readonly string[]).includes(k);
+
+/** Rep card after "Theek thi" / "Pasand nahi aayi" if Riya never saves the objection (fallback timer). */
+export const FEEDBACK_CARD = "feedback_card";
+const FEEDBACK_CARD_MINUTES = 15;
 
 const templateName: Record<TemplateKind, () => string | undefined> = {
   lead_opener: () => env.KIPPS_OPENER_TEMPLATE,
@@ -28,6 +45,9 @@ const templateName: Record<TemplateKind, () => string | undefined> = {
   warm_nurture: () => env.KIPPS_NURTURE_TEMPLATE,
   precall_notice: () => env.KIPPS_PRECALL_TEMPLATE,
   call_offer: () => env.KIPPS_CALL_OFFER_TEMPLATE,
+  visit_day: () => env.KIPPS_VISIT_DAY_TEMPLATE,
+  visit_missed: () => env.KIPPS_VISIT_MISSED_TEMPLATE,
+  visit_feedback: () => env.KIPPS_VISIT_FEEDBACK_TEMPLATE,
 };
 
 const IST_OFFSET_MIN = 330;
@@ -139,7 +159,7 @@ function weekdaySlot(text: string, now: Date): Date | null {
 const istTime = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" });
 
 /** "11:00 am" → "11:00 AM", as the reminder template's sample has it. */
-const timeText = (d: Date) => istTime.format(d).toUpperCase();
+export const timeText = (d: Date) => istTime.format(d).toUpperCase();
 
 const bhkText = (bhk: string | null) => (!bhk ? null : /bhk/i.test(bhk) ? bhk.replace(/\s*bhk/i, " BHK").trim() : `${bhk} BHK`);
 
@@ -168,16 +188,29 @@ export function templateParams(
       return [name, bhkText(lead.bhk) ?? env.PROJECT_NAME, env.PROJECT_PAYMENT_PLAN, env.PROJECT_POSSESSION, env.PROJECT_RERA];
     case "precall_notice":
     case "call_offer":
+    case "visit_missed":
+    case "visit_feedback":
       return [name, env.PROJECT_NAME];
+    case "visit_day":
+      return [name, lead.visitSlot ? timeText(lead.visitSlot) : (lead.visitSlotText ?? ""), env.PROJECT_NAME, env.PROJECT_ADDRESS];
   }
 }
 
 /** When a planned follow-up is due, or null when it should not be planned at all. */
 export function followUpDue(kind: Planned, lead: Pick<Lead, "visitSlot">, now = new Date()): Date | null {
-  if (env.FOLLOWUP_DEMO_MINUTES) return new Date(now.getTime() + env.FOLLOWUP_DEMO_MINUTES * 60_000);
+  const demo = env.FOLLOWUP_DEMO_MINUTES;
+  if (demo) {
+    // Demo: the visit-day sequence fires in order, N minutes apart, whatever the slot says.
+    const step = kind === "visit_check" ? 2 : kind === "visit_feedback" ? 3 : 1;
+    return new Date(now.getTime() + step * demo * 60_000);
+  }
   if (kind === "no_reply_call" || kind === "call_offer") return new Date(now.getTime() + env.NO_REPLY_CALL_MINUTES * 60_000);
   if (kind === "warm_nurture") return new Date(now.getTime() + env.NURTURE_DELAY_HOURS * 3_600_000);
   if (!lead.visitSlot || lead.visitSlot.getTime() <= now.getTime()) return null;
+  const slot = lead.visitSlot.getTime();
+  if (kind === "visit_check") return new Date(slot + env.VISIT_NOSHOW_MINUTES * 60_000);
+  if (kind === "visit_feedback") return new Date(slot + env.VISIT_FEEDBACK_HOURS * 3_600_000);
+  if (kind === "visit_day") return new Date(Math.max(now.getTime(), slot - env.VISIT_DAY_HOURS * 3_600_000));
   const due = lead.visitSlot.getTime() - env.VISIT_REMINDER_HOURS * 3_600_000;
   if (due >= now.getTime()) return new Date(due);
   // Under VISIT_REMINDER_HOURS away. The approved visit_reminder says "kal", so it only goes when the visit is
@@ -407,12 +440,16 @@ async function buyerReplied(lead: Lead, since: Date): Promise<boolean | null> {
 async function plan(lead: Lead, kind: Planned, now: Date): Promise<FollowUp | null> {
   const dueAt = followUpDue(kind, lead, now);
   if (!dueAt) {
+    // A visit moved to a time we cannot read: nothing may still fire for the old slot.
+    if (isVisitKind(kind)) {
+      await prisma.followUp.updateMany({ where: { leadId: lead.id, kind, status: "PENDING" }, data: { status: "SKIPPED", error: "slot_changed" } });
+    }
     await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind, reason: "visit_today_past_or_unknown", slot: lead.visitSlotText } } });
     return null;
   }
   const existing = await prisma.followUp.findUnique({ where: { leadId_kind: { leadId: lead.id, kind } } });
-  // Being sent right now: leave it. Already sent or skipped: a reminder for a moved visit goes out again, a nurture never does.
-  if (existing && (existing.status === "SENDING" || (existing.status !== "PENDING" && kind !== "visit_reminder"))) return existing;
+  // Being sent right now: leave it. Already sent or skipped: the visit sequence for a moved visit runs again, a nurture never does.
+  if (existing && (existing.status === "SENDING" || (existing.status !== "PENDING" && !isVisitKind(kind)))) return existing;
   const row = await prisma.followUp.upsert({
     where: { leadId_kind: { leadId: lead.id, kind } },
     create: { leadId: lead.id, kind, dueAt },
@@ -431,9 +468,44 @@ export async function afterQualification(before: Lead, after: Lead, now = new Da
   const newSlot = Boolean(after.visitSlotText) && after.visitSlotText !== before.visitSlotText;
   if (newSlot) {
     await sendBuyerTemplate(after, "visit_confirmation");
-    await plan(after, "visit_reminder", now);
+    for (const kind of VISIT_KINDS) await plan(after, kind, now);
   }
   if (after.tier === "WARM" && before.tier !== "WARM") await plan(after, "warm_nurture", now);
+}
+
+const FEEDBACK_WHY: Record<string, string> = {
+  good: "Visit feedback: bahut achhi. Booking ke liye call karein",
+  ok: "Visit feedback: theek thi. Call karke objection samjhein",
+  bad: "Visit feedback: pasand nahi aayi. Call karke objection samjhein",
+};
+
+/** The post-visit rep card. Opens a new escalation even if the pre-visit one was acked. */
+export async function openFeedbackCard(lead: Pick<Lead, "id" | "visitFeedback">): Promise<void> {
+  const why = FEEDBACK_WHY[lead.visitFeedback ?? ""] ?? "Visit feedback";
+  await prisma.event.create({ data: { leadId: lead.id, type: "visit.feedback_card", payload: { feedback: lead.visitFeedback } } });
+  const { openEscalation } = await import("./escalationService.js");
+  await openEscalation(lead.id, { why, afterAck: true });
+}
+
+/**
+ * "Theek thi" / "Pasand nahi aayi": Riya asks what they did not like, and the card waits for that answer
+ * (so the brief carries it). This row sends it anyway after FEEDBACK_CARD_MINUTES.
+ */
+export async function planFeedbackCard(leadId: string, now = new Date()): Promise<void> {
+  const dueAt = new Date(now.getTime() + (env.FOLLOWUP_DEMO_MINUTES ?? FEEDBACK_CARD_MINUTES) * 60_000);
+  await prisma.followUp.upsert({
+    where: { leadId_kind: { leadId, kind: FEEDBACK_CARD } },
+    create: { leadId, kind: FEEDBACK_CARD, dueAt },
+    update: { dueAt, status: "PENDING", sentAt: null, error: null },
+  });
+}
+
+/** Riya saved the objection: send the waiting feedback card now, once (claims the fallback row). */
+export async function objectionSaved(lead: Pick<Lead, "id" | "visitFeedback">): Promise<boolean> {
+  const claimed = await prisma.followUp.updateMany({ where: { leadId: lead.id, kind: FEEDBACK_CARD, status: "PENDING" }, data: { status: "SENT", sentAt: new Date(), error: "objection_saved" } });
+  if (claimed.count === 0) return false;
+  await openFeedbackCard(lead);
+  return true;
 }
 
 const sendStatus = (o: SendOutcome) => (o === "sent" ? "SENT" : o === "logged" ? "LOGGED" : o === "optout" ? "SKIPPED" : "FAILED");
@@ -465,7 +537,7 @@ export async function sendDueFollowUps(now = new Date()): Promise<number> {
         ? "lead_closed"
         : f.kind === "warm_nurture" && lead.tier !== "WARM"
           ? "no_longer_warm"
-          : f.kind === "visit_reminder" && !lead.visitSlotText
+          : isVisitKind(f.kind) && !lead.visitSlotText
             ? "no_visit"
             : null;
     if (stale) {
@@ -501,6 +573,32 @@ export async function sendDueFollowUps(now = new Date()): Promise<number> {
       if (await heldForMorning(f.id, lead.id, f.kind, now)) continue;
       const outcome = await offerCall(lead, "rep_no_ack");
       await prisma.followUp.update({ where: { id: f.id }, data: { status: sendStatus(outcome), sentAt: new Date(), error: outcome === "failed" ? "send_failed" : null } });
+      sent++;
+      continue;
+    }
+
+    if (f.kind === "visit_check") {
+      // An hour after the slot: did the buyer tap "Pahunch gaya"? No → "visit ho nahi payi, naya time chuniye".
+      if (lead.visitAttendedAt) {
+        await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: "attended" } });
+        continue;
+      }
+      await prisma.event.create({ data: { leadId: lead.id, type: "visit.no_show", payload: { slot: lead.visitSlotText } } });
+      const result = await sendBuyerTemplate(lead, "visit_missed");
+      await prisma.followUp.update({ where: { id: f.id }, data: { status: sendStatus(result.outcome), sentAt: new Date(), error: result.error ?? null } });
+      sent++;
+      continue;
+    }
+
+    if (f.kind === "visit_feedback" && !lead.visitAttendedAt) {
+      await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: "not_attended" } });
+      continue;
+    }
+
+    if (f.kind === FEEDBACK_CARD) {
+      // "Theek thi" / "Pasand nahi aayi" and Riya never saved the objection: the rep gets the card anyway.
+      await openFeedbackCard(lead);
+      await prisma.followUp.update({ where: { id: f.id }, data: { status: "SENT", sentAt: new Date() } });
       sent++;
       continue;
     }

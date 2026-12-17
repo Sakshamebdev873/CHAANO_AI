@@ -89,6 +89,8 @@ export const qualificationPayloadSchema = z
     open_question: text.transform((s) => s?.slice(0, 300)),
     /** The buyer asked for a call ("mujhe call karo"): the AI calls them (consent logged). */
     call_request: flag,
+    /** After the visit: what the buyer did not like ("bahut mehenga hai"). */
+    objection: text.transform((s) => s?.slice(0, 300)),
     /** broker / rent / commercial / other_city / student / job_seeker / competitor / optout */
     disqualifier: text,
     /** Questions the lead actually answered. */

@@ -151,8 +151,9 @@ async function createOnce(args: {
  * Open an escalation for a HOT lead, once. A lead that already has an open (PENDING) or ACKED one
  * keeps it, so a second qualification save does not send a second card.
  */
-export async function openEscalation(leadId: string, opts: { why?: string } = {}): Promise<Escalation | null> {
-  const open = await prisma.escalation.findFirst({ where: { leadId, status: { in: ["PENDING", "ACKED"] } } });
+export async function openEscalation(leadId: string, opts: { why?: string; afterAck?: boolean } = {}): Promise<Escalation | null> {
+  // afterAck: a new reason to call (post-visit feedback) after the rep already called once.
+  const open = await prisma.escalation.findFirst({ where: { leadId, status: { in: opts.afterAck ? ["PENDING"] : ["PENDING", "ACKED"] } } });
   if (open) return open;
 
   const rep = (await pickRep(false)) ?? (await pickRep(true));
@@ -168,6 +169,34 @@ export async function openEscalation(leadId: string, opts: { why?: string } = {}
   await sendCard(esc, opts.why);
   return esc;
 }
+
+/**
+ * The buyer tapped "Pahunch gaya": tell the rep now (buyer_arrived template), with the brief, so they meet
+ * the buyer at the gate. Goes to the rep on the lead's latest escalation, else the primary rep. Template
+ * unset = logged on the timeline (`arrived.logged`).
+ */
+export async function sendArrivedNotice(lead: Lead): Promise<void> {
+  const latest = await prisma.escalation.findFirst({ where: { leadId: lead.id }, orderBy: { createdAt: "desc" }, include: { rep: true } });
+  const rep = latest?.rep ?? (await pickRep(false)) ?? (await pickRep(true));
+  const question = await latestOpenQuestion(lead.id);
+  const brief = repBrief(lead, question) || "no details yet";
+  const params = [`${lead.firstName ?? "Buyer"} …${lead.phone.slice(-4)}`, lead.visitSlot ? arrivalTime(lead.visitSlot) : (lead.visitSlotText ?? "today"), brief];
+  if (!rep || !env.KIPPS_WHATSAPP_AGENT_ID || !env.KIPPS_REP_ARRIVED_TEMPLATE || !kipps.isConfigured()) {
+    await prisma.event.create({ data: { leadId: lead.id, type: "arrived.logged", payload: { rep: rep?.name ?? null, params, reason: rep ? "template_not_configured" : "no_rep" } } });
+    return;
+  }
+  try {
+    const { messageId } = await kipps.sendTemplate({ to: rep.phone, templateName: env.KIPPS_REP_ARRIVED_TEMPLATE, bodyParams: params });
+    await prisma.event.create({ data: { leadId: lead.id, type: "arrived.sent", payload: { rep: rep.name, params, messageId, sentTo: rep.phone } } });
+  } catch (err) {
+    const message = err instanceof KippsError ? err.message : String(err);
+    logger.error({ leadId: lead.id, message }, "buyer_arrived to rep failed");
+    await prisma.event.create({ data: { leadId: lead.id, type: "arrived.failed", payload: { rep: rep.name, message } } });
+  }
+}
+
+const arrivalFmt = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" });
+const arrivalTime = (d: Date) => arrivalFmt.format(d).toUpperCase();
 
 export const HANDOFF_REASONS = ["asked_human", "angry", "negotiation", "other"] as const;
 export type HandoffReason = (typeof HANDOFF_REASONS)[number];
