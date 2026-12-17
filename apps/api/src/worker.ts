@@ -5,6 +5,7 @@ import { escalateDue } from "./services/escalationService.js";
 import { sendDueFollowUps } from "./services/followUpService.js";
 import { detectHandoffs } from "./services/handoffWatch.js";
 import { detectRepAcks } from "./services/repAckWatch.js";
+import { detectBuyerTaps } from "./services/buyerTapWatch.js";
 import { kipps, type KippsChat } from "./lib/kipps.js";
 import { pollKippsQualifications } from "./services/kippsPoll.js";
 import { retryFailedSyncs } from "./services/kippsSync.js";
@@ -47,6 +48,13 @@ export function startWorker(): () => void {
         return 0;
       });
       if (repAcks > 0) logger.info({ repAcks }, "escalations acked from the rep's card button");
+
+      // The buyer's taps (call offer, visit day, feedback, opt-in), from the same read.
+      const taps = await detectBuyerTaps(undefined, kipps.isConfigured() && env.KIPPS_WHATSAPP_AGENT_ID ? loadChats : undefined).catch((err: unknown) => {
+        logger.warn({ err }, "reading agent chats for buyer taps failed");
+        return 0;
+      });
+      if (taps > 0) logger.info({ taps }, "buyer taps handled");
 
       const moved = await escalateDue();
       if (moved > 0) logger.info({ moved }, "escalations moved to backup rep");
