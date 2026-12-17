@@ -14,6 +14,7 @@ import type { Lead, Prisma, QualSource, Stage } from "../generated/prisma/client
 import { reserve } from "../lib/background.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
+import { recordConsent } from "./consentService.js";
 import { openEscalation } from "./escalationService.js";
 import { afterQualification, parseVisitSlot } from "./followUpService.js";
 import { refreshKippsContact } from "./kippsSync.js";
@@ -110,6 +111,7 @@ export async function findOrCreateLead(
       },
     });
     await prisma.event.create({ data: { leadId: lead.id, type: "lead.created", payload: { sources: ["whatsapp"], via } } });
+    await recordConsent(lead.id, "whatsapp_optin", "whatsapp:inbound", { via });
     return { lead, created: true };
   } catch {
     // Lost a race with another create for the same phone.

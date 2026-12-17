@@ -84,6 +84,14 @@ export async function upsertLeadGroup(group: LeadGroup): Promise<UpsertResult> {
           });
         }
 
+        // Consent log (DPDP): the first opt-in this number gave us, with its source.
+        if (consentSource && (!existing || !existing.consentAt)) {
+          await tx.consentRecord.create({ data: { leadId: lead.id, kind: "whatsapp_optin", source: consentSource } });
+          await tx.event.create({ data: { leadId: lead.id, type: "consent.whatsapp_optin", payload: { source: consentSource } } });
+        }
+        // A repeat enquiry is the buyer reaching out again: the 7-day follow-up window restarts.
+        if (existing) await tx.lead.update({ where: { id: lead.id }, data: { lastInboundAt: new Date() } });
+
         await tx.enquiry.createMany({
           data: group.inputs.map((input, i) => ({
             leadId: lead.id,

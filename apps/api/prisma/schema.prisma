@@ -43,39 +43,59 @@ enum EscStatus {
 }
 
 model Lead {
-  id             String          @id @default(cuid())
-  phone          String          @unique // E.164
-  firstName      String?
-  project        String?
-  location       String?
-  stage          Stage           @default(NEW)
-  tier           Tier?
-  leadScore      Int?
-  budget         String?
-  bhk            String?
-  timelineMonths Int?
-  loanStatus     String?
-  purpose        String?
-  decisionMaker  String?
-  visitSlot      DateTime?
+  id                String          @id @default(cuid())
+  phone             String          @unique // E.164
+  firstName         String?
+  project           String?
+  location          String?
+  stage             Stage           @default(NEW)
+  tier              Tier?
+  leadScore         Int?
+  budget            String?
+  bhk               String?
+  timelineMonths    Int?
+  loanStatus        String?
+  purpose           String?
+  decisionMaker     String?
+  visitSlot         DateTime?
   /// The slot as the agent wrote it ("Sat 21 Dec, 11am"); visitSlot is set only when it parses.
-  visitSlotText  String?
+  visitSlotText     String?
   /// One line on why this tier, for the rep's card and Kipps' why_hot field.
-  whyHot         String?
-  junkReason     String?
-  consentSource  String?
-  consentAt      DateTime?
-  enquiryCount   Int             @default(1)
-  sources        String[]        @default([])
-  isSimulated    Boolean         @default(false)
-  kippsSyncedAt  DateTime?
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
-  enquiries      Enquiry[]
-  qualifications Qualification[]
-  escalations    Escalation[]
-  followUps      FollowUp[]
-  events         Event[]
+  whyHot            String?
+  junkReason        String?
+  consentSource     String?
+  consentAt         DateTime?
+  enquiryCount      Int             @default(1)
+  sources           String[]        @default([])
+  isSimulated       Boolean         @default(false)
+  kippsSyncedAt     DateTime?
+  /// First message we (or Riya) sent this lead: speed to lead = firstContactAt - createdAt.
+  firstContactAt    DateTime?
+  /// The buyer's latest message or tap: the 7-day promo window counts from here.
+  lastInboundAt     DateTime?
+  /// The buyer tapped "Pahunch gaya" on visit day.
+  visitAttendedAt   DateTime?
+  /// Post-visit answer: good | ok | bad.
+  visitFeedback     String?
+  /// "price: bahut mehenga hai" (category, then the buyer's words).
+  objection         String?
+  /// Updates opt-in: true = yes, false = no, null = never asked or no answer.
+  followUpOptIn     Boolean?
+  /// Loan Mitra inputs (₹ per month / ₹) and its result.
+  monthlyIncome     Int?
+  existingEmi       Int?
+  savingsInr        Int?
+  /// yes | stretch | no
+  affordability     String?
+  downPaymentGapInr Int?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  enquiries         Enquiry[]
+  qualifications    Qualification[]
+  escalations       Escalation[]
+  followUps         FollowUp[]
+  events            Event[]
+  consents          ConsentRecord[]
 
   @@index([tier, stage])
   @@index([createdAt])
@@ -124,9 +144,9 @@ model Escalation {
   dueAt     DateTime
   ackedAt   DateTime?
   createdAt DateTime  @default(now())
+  // Also: a partial unique index, one PENDING escalation per lead (migration 20261216120000).
 
   @@index([status, dueAt])
-  // Also: a partial unique index, one PENDING escalation per lead (migration 20261216120000).
 }
 
 /// Audit trail, and the source of the dashboard's "agent trace" view.
@@ -167,6 +187,21 @@ model Event {
 
   @@index([leadId, createdAt])
   @@index([type, createdAt])
+}
+
+/// Consent log (DPDP): every opt-in, opt-out and call request, with where it came from.
+model ConsentRecord {
+  id     String   @id @default(cuid())
+  lead   Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  leadId String
+  /// whatsapp_optin | updates_optin | updates_optout | optout | optin_again | call_request
+  kind   String
+  /// buyer_tap, chat, whatsapp_stop, form:opt-in...
+  source String
+  detail Json?
+  at     DateTime @default(now())
+
+  @@index([leadId, at])
 }
 
 /// A file kept in Cloudinary (lead uploads now; images and documents later).

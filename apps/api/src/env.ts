@@ -42,6 +42,32 @@ const schema = z.object({
   KIPPS_VISIT_REMINDER_TEMPLATE: optional,
   KIPPS_NURTURE_TEMPLATE: optional,
   KIPPS_PRECALL_TEMPLATE: optional,
+  /**
+   * Phase 10 templates (submitted 17 Dec). Each one unset = logged on the timeline, not sent.
+   * call_offer: "shall we call you?" (no AI call without the buyer asking). visit_day / visit_missed /
+   * visit_feedback: the visit-day buttons, no-show nudge and "kaisa laga?". updates_optin: the 7-day opt-in.
+   * buyer_arrived: to the rep when the buyer taps "Pahunch gaya".
+   */
+  KIPPS_CALL_OFFER_TEMPLATE: optional,
+  KIPPS_VISIT_DAY_TEMPLATE: optional,
+  KIPPS_VISIT_MISSED_TEMPLATE: optional,
+  KIPPS_VISIT_FEEDBACK_TEMPLATE: optional,
+  KIPPS_OPTIN_TEMPLATE: optional,
+  KIPPS_REP_ARRIVED_TEMPLATE: optional,
+  /** Hours before the visit that visit_day ("Pahunch gaya" button) goes out. */
+  VISIT_DAY_HOURS: z.coerce.number().positive().default(2),
+  /** Minutes after the slot with no "Pahunch gaya" before the visit counts as missed. */
+  VISIT_NOSHOW_MINUTES: z.coerce.number().positive().default(60),
+  /** Hours after the slot that "kaisa laga?" goes out (only after the buyer arrived). */
+  VISIT_FEEDBACK_HOURS: z.coerce.number().positive().default(3),
+  /** TRAI: promotional follow-up on an enquiry only within this many days of the buyer's last message, unless they opt in. */
+  FOLLOWUP_WINDOW_DAYS: z.coerce.number().positive().default(7),
+  /** Days after the buyer's last message that updates_optin asks to keep sending. Must be inside the window. */
+  OPTIN_ASK_DAYS: z.coerce.number().positive().default(6),
+  /** The broker on the CP Shield proof pack. */
+  BROKER_NAME: z.string().trim().min(1).default("Chhaano Demo Realty"),
+  /** The broker's MahaRERA agent number (sample until the real one is set). */
+  BROKER_RERA: z.string().trim().min(1).default("A52100000000"),
   /** Hours before the visit that the reminder goes out. */
   VISIT_REMINDER_HOURS: z.coerce.number().positive().default(24),
   /** Minutes after the opener with no reply from the buyer before the voice call (precall_notice, then the call). */
