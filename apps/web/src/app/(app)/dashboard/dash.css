@@ -943,3 +943,40 @@ body:has(.dash) > header {
     transition: none;
   }
 }
+
+/* CP Shield proof pack: prints as a plain A4 page, without the app shell. */
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+  .dash-bg,
+  .side,
+  .top,
+  .proof-noprint {
+    display: none !important;
+  }
+  .dash,
+  .app,
+  .app-main,
+  .dash-page {
+    background: #fff !important;
+    color: #111 !important;
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .proof {
+    max-width: none !important;
+    margin: 0 !important;
+    border: 0 !important;
+  }
+  .proof,
+  .proof * {
+    background: transparent !important;
+    color: #111 !important;
+    border-color: #ccc !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+  }
+}

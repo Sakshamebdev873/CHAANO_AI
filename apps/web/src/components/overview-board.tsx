@@ -49,7 +49,7 @@ export function OverviewBoard() {
     ["Enquiries in", s ? nf.format(enquiries) : "–", s ? `${nf.format(s.duplicatesMerged)} repeats merged` : ""],
     ["Hot, sent to reps", s ? nf.format(s.tiers.HOT) : "–", s ? `${pct(s.tiers.HOT, enquiries)} of enquiries` : ""],
     ["Junk removed", s ? nf.format(s.tiers.JUNK) : "–", s ? "before any call" : ""],
-    ["Site visits booked", s ? nf.format(s.visitsBooked) : "–", s ? `${nf.format(s.optedOut)} opted out` : ""],
+    ["Site visits booked", s ? nf.format(s.visits?.booked ?? s.visitsBooked) : "–", s ? `${nf.format(s.optedOut)} opted out` : ""],
     ["Median time to call", median != null ? `${median} min` : "–", s ? `${nf.format(s.escalations.pending)} waiting · ${nf.format(s.escalations.escalated)} with backup` : ""],
     [
       "Speed to lead",

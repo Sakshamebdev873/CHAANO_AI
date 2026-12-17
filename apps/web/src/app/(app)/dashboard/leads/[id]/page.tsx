@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { JUNK_TEXT, TierBadge } from "@/components/lead-labels";
 import { MarkCalledButton } from "@/components/mark-called-button";
 import { STAGE_LABEL, durationText, formatPhone } from "@/lib/api";
-import { EVENT_TEXT, FEEDBACK_TEXT, eventDetail, type LeadDetail, openQuestions, when } from "@/lib/lead-detail";
+import { CONSENT_TEXT, EVENT_TEXT, FEEDBACK_TEXT, eventDetail, type LeadDetail, openQuestions, when } from "@/lib/lead-detail";
 import { serverApi } from "@/lib/server-api";
 import { requireSession } from "@/lib/session";
 
@@ -117,6 +118,9 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
               Call {lead.firstName ?? "buyer"}
             </a>
             {open ? <MarkCalledButton escalationId={open.id} /> : null}
+            <Link href={`/dashboard/leads/${encodeURIComponent(lead.id)}/proof`} className="dash-btn">
+              Proof pack (CP Shield)
+            </Link>
           </div>
           <dl className="dash-dl text-[13px]">
             {details.map(([label, value]) => (
@@ -157,6 +161,28 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
                   <tr key={q.id}>
                     <td>{q.question}</td>
                     <td className="nw r w-[170px] font-mono text-[12px] text-faint">{when.format(new Date(q.at))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        ) : null}
+
+        {lead.consents?.length ? (
+          <section className="dash-c dash-in" aria-labelledby="consent-t">
+            <div className="dash-c-h">
+              <h2 id="consent-t" className="dash-h2">
+                Consent log
+              </h2>
+              <span className="dash-note">Every opt-in, opt-out and call request, with its source</span>
+            </div>
+            <table className="dash-tb">
+              <tbody>
+                {lead.consents.map((c) => (
+                  <tr key={c.id}>
+                    <td className="nw w-[170px] font-mono text-[12px] text-faint">{when.format(new Date(c.at))}</td>
+                    <td>{CONSENT_TEXT[c.kind] ?? c.kind}</td>
+                    <td className="soft">{c.source.replace(/_/g, " ")}</td>
                   </tr>
                 ))}
               </tbody>

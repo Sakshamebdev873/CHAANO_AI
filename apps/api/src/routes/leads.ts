@@ -12,6 +12,7 @@ import { storeFile } from "../services/fileService.js";
 import { enqueueKippsSync, syncLeadToKipps } from "../services/kippsSync.js";
 import { type LeadGroup, upsertLeadGroup } from "../services/leadService.js";
 import { isTruthy, parseLeadFile } from "../services/upload.js";
+import { buildProofPack } from "../services/proofService.js";
 
 export const leadsRouter = Router();
 
@@ -191,6 +192,16 @@ leadsRouter.get("/api/leads/export", requireServer, async (req, res) => {
   res.setHeader("Content-Type", "text/csv; charset=utf-8");
   res.setHeader("Content-Disposition", `attachment; filename="chhaano-leads-${day}.csv"`);
   res.send(toCsv(EXPORT_HEADER, rows));
+});
+
+/** CP Shield proof pack: timestamped first contact, consents and visit for one lead, with a SHA-256 to check it. */
+leadsRouter.get("/api/leads/:id/proof", requireServer, async (req, res) => {
+  const pack = await buildProofPack(String(req.params.id));
+  if (!pack) {
+    res.status(404).json({ error: "not_found" });
+    return;
+  }
+  res.json({ pack });
 });
 
 leadsRouter.get("/api/leads/:id", requireServer, async (req, res) => {
