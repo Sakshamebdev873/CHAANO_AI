@@ -68,6 +68,12 @@ describe("tierFor: the Router chain", () => {
   it("76+ but budget only near the band is WARM", () => {
     expect(tierFor({ score: 80, budgetFit: "near", timeline: 2 }).tier).toBe("WARM");
   });
+
+  it("Loan Mitra: a down-payment gap keeps a would-be HOT lead WARM; a booked visit stays HOT", () => {
+    expect(tierFor({ score: 80, budgetFit: "in_band", timeline: 2, affordability: "no" })).toEqual({ tier: "WARM", reasons: ["score 80", "down payment gap"] });
+    expect(tierFor({ score: 80, budgetFit: "in_band", timeline: 2, affordability: "no", visitSlot: "Sat 11am" }).tier).toBe("HOT");
+    expect(tierFor({ score: 80, budgetFit: "in_band", timeline: 2, affordability: "stretch" }).tier).toBe("HOT");
+  });
   it("40–75 is WARM, under 40 is COLD", () => {
     expect(tierFor({ score: 40, budgetFit: "unknown" }).tier).toBe("WARM");
     expect(tierFor({ score: 39, budgetFit: "unknown" }).tier).toBe("COLD");

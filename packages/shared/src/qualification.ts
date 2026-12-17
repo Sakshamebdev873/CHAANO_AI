@@ -89,6 +89,10 @@ export const qualificationPayloadSchema = z
     open_question: text.transform((s) => s?.slice(0, 300)),
     /** The buyer asked for a call ("mujhe call karo"): the AI calls them (consent logged). */
     call_request: flag,
+    /** Loan Mitra: monthly take-home ("90k", "1.2 lakh"), EMIs already paid, savings for the down payment. */
+    monthly_income: text,
+    existing_emi: text,
+    savings: text,
     /** After the visit: what the buyer did not like ("bahut mehenga hai"). */
     objection: text.transform((s) => s?.slice(0, 300)),
     /** broker / rent / commercial / other_city / student / job_seeker / competitor / optout */

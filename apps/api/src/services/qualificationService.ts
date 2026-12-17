@@ -1,6 +1,14 @@
 import {
+  DEMO_PROJECT,
   FAMILY_DECISION,
+  type LoanCheck,
+  loanCheck,
+  loanCheckText,
   objectionText,
+  parseBudgetInr,
+  parseEmiInr,
+  parseMonthlyInr,
+  parseSavingsInr,
   type QualificationPayload,
   type ScoreResult,
   type Tier,
@@ -28,6 +36,8 @@ export interface SaveResult {
   stage: Stage;
   whyHot: string;
   kippsTier: Tier | null;
+  /** Loan Mitra's line for Riya, when this save carried income, EMIs or savings. */
+  loanCheck?: string;
   /** The save carried a question the agent could not answer: noted for the expert, or already noted. */
   openQuestion?: "noted" | "already_noted";
 }
@@ -173,7 +183,9 @@ async function scoreAndPersist(
     { ...q, ...known, visit_slot: visitText },
     { source: lead.sources[0], enquiryCount: lead.enquiryCount, budget: lead.budget, bhk: lead.bhk, location: lead.location },
   );
-  const result = scoreLead(signals);
+  // Loan Mitra: income, EMIs and savings (this save's, else the ones saved before) against the price.
+  const loan = loanFor(q, lead);
+  const result = scoreLead({ ...signals, ...(loan ? { affordability: loan.fits } : {}) });
   const why = result.tier === "JUNK" ? result.reasons.join("; ") : whyHot(result);
   const optout = signals.disqualifier === "optout";
   const { stage, kept } = settleStage(lead.stage, nextStage(lead, result, Boolean(visitText), optout));
@@ -196,6 +208,15 @@ async function scoreAndPersist(
     ...(visitText ? { visitSlotText: visitText, visitSlot: parseVisitSlot(visitText) } : {}),
     ...(result.tier === "JUNK" ? { junkReason: `agent:${signals.disqualifier}` } : {}),
     ...(q.objection ? { objection: objectionText(q.objection) ?? null } : {}),
+    ...(loan
+      ? {
+          monthlyIncome: loan.income,
+          existingEmi: loan.emi ?? null,
+          savingsInr: loan.savings ?? null,
+          affordability: loan.fits,
+          downPaymentGapInr: loan.check.gapInr,
+        }
+      : {}),
     // Every save is the buyer talking: the 7-day follow-up window restarts.
     lastInboundAt: new Date(),
   };
@@ -259,7 +280,29 @@ async function scoreAndPersist(
     ? { tier: lead.tier ?? result.tier, score: lead.leadScore ?? result.score, whyHot: lead.whyHot ?? why }
     : { tier: result.tier, score: result.score, whyHot: why };
   const noted = q.open_question ? { openQuestion: openQuestion ? ("noted" as const) : ("already_noted" as const) } : {};
-  return { result: { leadId: lead.id, created, ...shown, stage, kippsTier: theirs, ...noted }, persisted };
+  const said = loan && (q.monthly_income || q.existing_emi || q.savings) ? { loanCheck: loanCheckText(loan.check) } : {};
+  return { result: { leadId: lead.id, created, ...shown, stage, kippsTier: theirs, ...noted, ...said }, persisted };
+}
+
+/**
+ * The price Loan Mitra checks against: the buyer's own budget, else the project's lowest price.
+ * Null without an income: nothing to check.
+ */
+function loanFor(
+  q: QualificationPayload,
+  lead: Lead,
+): { check: LoanCheck; fits: LoanCheck["fits"]; income: number; emi?: number; savings?: number } | null {
+  const income = parseMonthlyInr(q.monthly_income) ?? lead.monthlyIncome ?? undefined;
+  if (!income) return null;
+  const emi = parseEmiInr(q.existing_emi) ?? lead.existingEmi ?? undefined;
+  const savings = parseSavingsInr(q.savings) ?? lead.savingsInr ?? undefined;
+  const priceInr = loanPrice(q.budget ?? lead.budget, q.bhk ?? lead.bhk);
+  const check = loanCheck({ priceInr, monthlyIncome: income, existingEmi: emi, savingsInr: savings });
+  return { check, fits: check.fits, income, emi, savings };
+}
+
+export function loanPrice(budget: string | null | undefined, _bhk: string | null | undefined): number {
+  return parseBudgetInr(budget) ?? DEMO_PROJECT.budgetMinInr;
 }
 
 /** False when this lead already has the same open question (the agent often repeats a save). */

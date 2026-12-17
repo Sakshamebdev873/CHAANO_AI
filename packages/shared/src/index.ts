@@ -10,3 +10,4 @@ export * from "./family";
 export * from "./buyerTap";
 export * from "./repBrief";
 export * from "./objection";
+export * from "./loan";

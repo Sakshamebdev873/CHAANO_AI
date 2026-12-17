@@ -76,7 +76,8 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
     ...(family ? { family_link: family.url } : {}),
     ...(result.openQuestion ? { open_question: result.openQuestion } : {}),
     ...(call ? { call } : {}),
-    next: nextStep(result.tier, dates, family?.message, result.openQuestion, call),
+    ...(result.loanCheck ? { loan_check: result.loanCheck } : {}),
+    next: nextStep(result.tier, dates, family?.message, result.openQuestion, call, result.loanCheck),
   });
 });
 
@@ -90,9 +91,11 @@ export function nextStep(
   familyMessage?: string,
   openQuestion?: "noted" | "already_noted",
   call?: string,
+  loanCheckLine?: string,
 ): string {
   if (tier === "JUNK") return "junk: thank them politely and close the chat";
   const steps: string[] = [];
+  if (loanCheckLine) steps.push(`Tell the buyer the loan_check text word for word: ${JSON.stringify(loanCheckLine)}`);
   if (call === "calling now") steps.push('call requested: say "Ji, hamari AI assistant abhi aapko call karegi."');
   else if (call) steps.push('call requested at night: say "Ji, hamari AI assistant kal subah 9 baje ke baad aapko call karegi."');
   else steps.push("If the buyer asks for a call, set call_request=true in save_qualification.");

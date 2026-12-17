@@ -65,6 +65,8 @@ export interface LeadSignals {
   rentsNearby?: boolean;
   isNri?: boolean;
   disqualifier?: Disqualifier;
+  /** Loan Mitra: can they fund it? "no" = the down-payment gap is over 10% of the price. */
+  affordability?: "yes" | "stretch" | "no";
 }
 
 export interface SignalScore {
@@ -256,6 +258,8 @@ export function tierFor(input: {
   replied?: boolean;
   /** From projectMismatch(). */
   mismatch?: string[];
+  /** Loan Mitra result. "no" keeps a would-be HOT lead (no visit booked) at WARM. */
+  affordability?: "yes" | "stretch" | "no";
 }): { tier: Tier; reasons: string[] } {
   if (input.disqualifier) return { tier: "JUNK", reasons: [DQ_TEXT[input.disqualifier]] };
   if (input.replied === false) return { tier: "UNKNOWN", reasons: ["no reply yet: voice call next"] };
@@ -266,6 +270,9 @@ export function tierFor(input: {
   if (mismatch.length) return { tier: "COLD", reasons: [`project mismatch: ${mismatch.join("; ")}`, `score ${input.score}`] };
 
   const soon = typeof input.timeline === "number" && input.timeline <= 3;
+  if (input.score >= HOT_MIN && soon && input.budgetFit === "in_band" && input.affordability === "no") {
+    return { tier: "WARM", reasons: [`score ${input.score}`, "down payment gap"] };
+  }
   if (input.score >= HOT_MIN && soon && input.budgetFit === "in_band") {
     return { tier: "HOT", reasons: [`score ${input.score}`, `buying within ${input.timeline} months`, "budget fits"] };
   }
