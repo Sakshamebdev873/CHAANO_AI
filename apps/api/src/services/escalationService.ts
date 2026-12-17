@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { type BriefLead, repBrief } from "@chhaano/shared";
 import type { Escalation, Lead, Rep } from "../generated/prisma/client.js";
 import { env } from "../env.js";
 import { insecureLocal } from "../middleware/auth.js";
@@ -65,6 +66,15 @@ export function withQuestion(why: string, question: string | undefined): string 
 }
 
 /**
+ * The card's "why" line plus the 30-second brief (budget, BHK, timeline, loan, objection, open question), so
+ * the rep does not call blind. Still the one template variable, one line, under Meta's 900-char limit.
+ */
+export function cardWhy(why: string, lead: BriefLead, question: string | undefined): string {
+  const brief = repBrief(lead, question);
+  return (brief ? `${why} · ${brief}` : why).slice(0, 880);
+}
+
+/**
  * Send the hot-buyer card to a rep. Needs the WhatsApp agent and an approved card template;
  * until then the card is written to the Event log (the dashboard shows it) and nothing is sent.
  */
@@ -75,7 +85,7 @@ async function sendCard(esc: Escalation & { rep: Rep; lead: Lead }, whyOverride?
     to: rep.name,
     lead: lead.firstName ?? "Buyer",
     phone: lead.phone,
-    why: withQuestion(whyOverride ?? lead.whyHot ?? `Score ${lead.leadScore ?? "?"}`, question),
+    why: cardWhy(whyOverride ?? lead.whyHot ?? `Score ${lead.leadScore ?? "?"}`, lead, question),
     visit: lead.visitSlotText ?? "not booked yet",
     call: `tel:${lead.phone}`,
     ack: ackUrl(esc.id),

@@ -8,3 +8,4 @@ export * from "./qualification";
 export * from "./hindi";
 export * from "./family";
 export * from "./buyerTap";
+export * from "./repBrief";
