@@ -6,7 +6,7 @@ import { insecureLocal } from "../middleware/auth.js";
 import { KippsError, kipps } from "../lib/kipps.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
-import { holdNoAckCall, startNoReplyCall } from "./followUpService.js";
+import { callHeldUntil, holdNoAckCall, offerCall } from "./followUpService.js";
 import { getEscalationMinutes } from "./workspaceSettings.js";
 
 /**
@@ -271,20 +271,21 @@ export async function ackByPhones(repPhone: string, leadPhone?: string): Promise
  * The status flip is a conditional updateMany, so two workers (or two ticks) never send the card twice.
  * A backup rep's own escalation that runs out just stays ESCALATED: the chain stops there.
  */
-/** Within this window a lead gets one "no rep called" voice call, so the backup's timeout does not call again. */
+/** Within this window a lead gets one "no rep called" call offer, so the backup's timeout does not send another. */
 const NO_ACK_CALL_WINDOW_MS = 2 * 60 * 60 * 1000;
 
 /**
- * No rep tapped "Call kar liya" in time: the Kipps voicebot calls the buyer, so they are not left waiting.
- * Once per lead per window; every outcome (started, failed, voicebot not set) lands on the timeline.
- * A failure here never stops the card moving to the backup rep.
+ * No rep tapped "Call kar liya" in time: the buyer is asked whether they want a call now (call_offer), so
+ * they are not left waiting. The AI calls only if they tap "Haan, call karo" (TRAI: no unrequested AI calls).
+ * At night the offer waits for the morning. Once per lead per window; a failure here never stops the card
+ * moving to the backup rep.
  */
 async function callBuyerAfterNoAck(leadId: string, now: Date): Promise<void> {
   try {
     const already = await prisma.event.findFirst({
       where: {
         leadId,
-        type: { in: ["call.started", "call.failed", "call.logged", "call.deferred"] },
+        type: { in: ["call.offered", "call.deferred"] },
         createdAt: { gte: new Date(now.getTime() - NO_ACK_CALL_WINDOW_MS) },
         payload: { path: ["via"], equals: "rep_no_ack" },
       },
@@ -293,9 +294,15 @@ async function callBuyerAfterNoAck(leadId: string, now: Date): Promise<void> {
     if (already) return;
     const lead = await prisma.lead.findUnique({ where: { id: leadId } });
     if (!lead) return;
-    const call = await startNoReplyCall(lead, "rep_no_ack", now);
-    if (call.outcome === "deferred" && call.until) await holdNoAckCall(lead.id, call.until);
-    logger.info({ leadId, outcome: call.outcome }, "no rep acked in time: voice call to the buyer");
+    if (lead.stage === "OPTOUT" || lead.stage === "JUNK") return;
+    const until = callHeldUntil(now);
+    if (until) {
+      await holdNoAckCall(lead.id, until);
+      await prisma.event.create({ data: { leadId, type: "call.deferred", payload: { via: "rep_no_ack", until: until.toISOString() } } });
+      return;
+    }
+    const outcome = await offerCall(lead, "rep_no_ack");
+    logger.info({ leadId, outcome }, "no rep acked in time: call offered to the buyer");
   } catch (err) {
     logger.error({ err, leadId }, "voice call after no rep ack failed");
   }

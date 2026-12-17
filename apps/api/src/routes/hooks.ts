@@ -7,7 +7,7 @@ import { prisma } from "../lib/prisma.js";
 import { requireHookSecret } from "../middleware/auth.js";
 import { ackByPhones, handOffToHuman, handoffReason } from "../services/escalationService.js";
 import { offerFamilyLink } from "../services/familyService.js";
-import { agentDateHints } from "../services/followUpService.js";
+import { agentDateHints, callHeldUntil, callOnRequest } from "../services/followUpService.js";
 import { recentHandoff } from "../services/handoffWatch.js";
 import { refreshKippsContact } from "../services/kippsSync.js";
 import { findOrCreateLead, saveQualification } from "../services/qualificationService.js";
@@ -44,6 +44,20 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
   }
   track(saved.persisted, "save_qualification");
   const { result } = saved;
+  // "Mujhe call karo": the AI calls, after the save is written (consent logged first; night = 9 am).
+  let call: string | undefined;
+  if (parsed.data.call_request && result.tier !== "JUNK" && result.stage !== "OPTOUT") {
+    const held = callHeldUntil();
+    call = held ? "call after 9 AM" : "calling now";
+    const leadId = result.leadId;
+    track(
+      saved.persisted.then(async () => {
+        const lead = await prisma.lead.findUnique({ where: { id: leadId } });
+        if (lead) await callOnRequest(lead, "chat_request");
+      }),
+      "call_request",
+    );
+  }
   // The model does not know today's date and gets the calendar format wrong: hand it both, ready to use.
   const dates = agentDateHints(parsed.data.visit_slot);
   // "Wife se puchna padega": hand Riya the family link and the exact message to forward (once per lead).
@@ -61,7 +75,8 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
     ...dates,
     ...(family ? { family_link: family.url } : {}),
     ...(result.openQuestion ? { open_question: result.openQuestion } : {}),
-    next: nextStep(result.tier, dates, family?.message, result.openQuestion),
+    ...(call ? { call } : {}),
+    next: nextStep(result.tier, dates, family?.message, result.openQuestion, call),
   });
 });
 
@@ -74,9 +89,13 @@ export function nextStep(
   dates: { visit_date?: string; visit_time?: string },
   familyMessage?: string,
   openQuestion?: "noted" | "already_noted",
+  call?: string,
 ): string {
   if (tier === "JUNK") return "junk: thank them politely and close the chat";
   const steps: string[] = [];
+  if (call === "calling now") steps.push('call requested: say "Ji, hamari AI assistant abhi aapko call karegi."');
+  else if (call) steps.push('call requested at night: say "Ji, hamari AI assistant kal subah 9 baje ke baad aapko call karegi."');
+  else steps.push("If the buyer asks for a call, set call_request=true in save_qualification.");
   // A question the knowledge base can't answer is noted for the expert, not handed off: the chat goes on.
   if (openQuestion) {
     steps.push(

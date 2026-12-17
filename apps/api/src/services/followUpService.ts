@@ -5,6 +5,7 @@ import { KippsError, kipps } from "../lib/kipps.js";
 import { callWindowOpensAt } from "../lib/ist.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
+import { recordConsent } from "./consentService.js";
 
 /**
  * Buyer-side WhatsApp templates (#10 visit confirmation + reminder, #11 warm nurture, #12 pre-call notice).
@@ -12,9 +13,13 @@ import { prisma } from "../lib/prisma.js";
  * A template whose env name is unset is written to the lead's timeline instead, like the rep card.
  */
 
-export type TemplateKind = "lead_opener" | "visit_confirmation" | "visit_reminder" | "warm_nurture" | "precall_notice";
-/** Follow-ups the worker runs when due: two templates, and the voice call for a buyer who never replied (#12). */
-type Planned = Extract<TemplateKind, "visit_reminder" | "warm_nurture"> | "no_reply_call";
+export type TemplateKind = "lead_opener" | "visit_confirmation" | "visit_reminder" | "warm_nurture" | "precall_notice" | "call_offer";
+/**
+ * Follow-ups the worker runs when due. call_offer asks a buyer who never replied whether they want a call
+ * (no AI call without the buyer asking: TRAI). no_reply_call is the old automatic call: rows still in the
+ * DB now send call_offer too.
+ */
+type Planned = Extract<TemplateKind, "visit_reminder" | "warm_nurture" | "call_offer"> | "no_reply_call";
 
 const templateName: Record<TemplateKind, () => string | undefined> = {
   lead_opener: () => env.KIPPS_OPENER_TEMPLATE,
@@ -22,6 +27,7 @@ const templateName: Record<TemplateKind, () => string | undefined> = {
   visit_reminder: () => env.KIPPS_VISIT_REMINDER_TEMPLATE,
   warm_nurture: () => env.KIPPS_NURTURE_TEMPLATE,
   precall_notice: () => env.KIPPS_PRECALL_TEMPLATE,
+  call_offer: () => env.KIPPS_CALL_OFFER_TEMPLATE,
 };
 
 const IST_OFFSET_MIN = 330;
@@ -161,6 +167,7 @@ export function templateParams(
     case "warm_nurture":
       return [name, bhkText(lead.bhk) ?? env.PROJECT_NAME, env.PROJECT_PAYMENT_PLAN, env.PROJECT_POSSESSION, env.PROJECT_RERA];
     case "precall_notice":
+    case "call_offer":
       return [name, env.PROJECT_NAME];
   }
 }
@@ -168,7 +175,7 @@ export function templateParams(
 /** When a planned follow-up is due, or null when it should not be planned at all. */
 export function followUpDue(kind: Planned, lead: Pick<Lead, "visitSlot">, now = new Date()): Date | null {
   if (env.FOLLOWUP_DEMO_MINUTES) return new Date(now.getTime() + env.FOLLOWUP_DEMO_MINUTES * 60_000);
-  if (kind === "no_reply_call") return new Date(now.getTime() + env.NO_REPLY_CALL_MINUTES * 60_000);
+  if (kind === "no_reply_call" || kind === "call_offer") return new Date(now.getTime() + env.NO_REPLY_CALL_MINUTES * 60_000);
   if (kind === "warm_nurture") return new Date(now.getTime() + env.NURTURE_DELAY_HOURS * 3_600_000);
   if (!lead.visitSlot || lead.visitSlot.getTime() <= now.getTime()) return null;
   const due = lead.visitSlot.getTime() - env.VISIT_REMINDER_HOURS * 3_600_000;
@@ -256,8 +263,8 @@ export async function sendLeadOpener(lead: Lead, now = new Date()): Promise<Open
 
   const result = await sendBuyerTemplate(lead, "lead_opener");
   if (result.outcome !== "sent") await prisma.lead.updateMany({ where: { id: lead.id, stage: "CONTACTED" }, data: { stage: "NEW" } });
-  // No reply by then → voice call, then precall_notice if the call started (the worker checks for a reply first).
-  else await plan(lead, "no_reply_call", now);
+  // No reply by then → "shall we call you?" (the worker checks for a reply first). The call itself waits for the buyer's tap.
+  else await plan(lead, "call_offer", now);
   return result.outcome;
 }
 
@@ -275,6 +282,18 @@ export async function holdNoAckCall(leadId: string, until: Date): Promise<void> 
 
 export type CallOutcome = "started" | "failed" | "not_configured" | "not_callable" | "deferred";
 
+/**
+ * Why a buyer is being called. Only these: the buyer tapped "Haan, call karo", asked Riya in the chat, or the
+ * dashboard's demo button. Timers and a rep who never called only offer a call (offerCall).
+ */
+export type CallVia = "buyer_tap" | "chat_request" | "demo";
+
+/** A call the buyer asked for at night, held until the morning (one per lead). */
+export const REQUESTED_CALL = "requested_call";
+
+/** Within this window one buyer request makes one call, even if both the tap watcher and Riya's save report it. */
+const CALL_REQUEST_DEDUPE_MS = 10 * 60_000;
+
 /** DEMO_CALL_TO as E.164, or undefined when unset or not a valid number. */
 export function demoCallTo(): string | undefined {
   const n = normalizePhone(env.DEMO_CALL_TO);
@@ -289,7 +308,7 @@ export function demoCallTo(): string | undefined {
  */
 export async function startNoReplyCall(
   lead: Lead,
-  via: string,
+  via: CallVia,
   now = new Date(),
 ): Promise<{ outcome: CallOutcome; precall?: SendOutcome; error?: string; status?: number | null; until?: Date }> {
   // Demo: the call rings DEMO_CALL_TO (your own phone), so a demo or simulated lead can be called too.
@@ -324,6 +343,49 @@ export async function startNoReplyCall(
     await prisma.event.create({ data: { leadId: lead.id, type: "call.failed", payload: { via, ...detail } } });
     return { outcome: "failed", error: detail.message, status: detail.status };
   }
+}
+
+/**
+ * Ask the buyer whether they want a call (call_offer, buttons "Haan, call karo" / "WhatsApp pe hi theek"),
+ * instead of calling them: a buyer who never replied, or whose rep never called back. `call.offered` keeps
+ * the reason on the timeline.
+ */
+export async function offerCall(lead: Lead, via: "no_reply" | "rep_no_ack"): Promise<SendOutcome> {
+  const { outcome } = await sendBuyerTemplate(lead, "call_offer");
+  await prisma.event.create({ data: { leadId: lead.id, type: "call.offered", payload: { via, outcome } } });
+  return outcome;
+}
+
+/**
+ * The buyer asked for a call (tap or chat): log the consent, then call. Asked at night: held until the
+ * morning as a requested_call follow-up. Reported twice within minutes (the tap and Riya's save): called once.
+ */
+export async function callOnRequest(lead: Lead, via: Extract<CallVia, "buyer_tap" | "chat_request">, now = new Date()): Promise<CallOutcome | "duplicate"> {
+  const recent = await prisma.event.findFirst({
+    where: {
+      leadId: lead.id,
+      type: { in: ["call.started", "call.logged", "call.deferred", "call.failed"] },
+      createdAt: { gte: new Date(now.getTime() - CALL_REQUEST_DEDUPE_MS) },
+      OR: [{ payload: { path: ["via"], equals: "buyer_tap" } }, { payload: { path: ["via"], equals: "chat_request" } }],
+    },
+    select: { id: true },
+  });
+  if (recent) return "duplicate";
+  await recordConsent(lead.id, "call_request", via, { at: now.toISOString() });
+  const call = await startNoReplyCall(lead, via, now);
+  if (call.outcome === "deferred" && call.until) {
+    await prisma.followUp.upsert({
+      where: { leadId_kind: { leadId: lead.id, kind: REQUESTED_CALL } },
+      create: { leadId: lead.id, kind: REQUESTED_CALL, dueAt: call.until },
+      update: { dueAt: call.until, status: "PENDING", sentAt: null, error: null },
+    });
+  }
+  return call.outcome;
+}
+
+/** Null when a call now is fine, else when the calling window opens (IST). The demo phone rings any time. */
+export function callHeldUntil(now = new Date()): Date | null {
+  return demoCallTo() ? null : callWindowOpensAt(now, env.CALL_START_HOUR, env.CALL_END_HOUR);
 }
 
 /**
@@ -374,6 +436,17 @@ export async function afterQualification(before: Lead, after: Lead, now = new Da
   if (after.tier === "WARM" && before.tier !== "WARM") await plan(after, "warm_nurture", now);
 }
 
+const sendStatus = (o: SendOutcome) => (o === "sent" ? "SENT" : o === "logged" ? "LOGGED" : o === "optout" ? "SKIPPED" : "FAILED");
+
+/** Offers to the buyer wait for calling hours too: no "shall we call you?" at 11 pm. True = moved to the morning. */
+async function heldForMorning(followUpId: string, leadId: string, kind: string, now: Date): Promise<boolean> {
+  const until = callHeldUntil(now);
+  if (!until) return false;
+  await prisma.followUp.update({ where: { id: followUpId }, data: { status: "PENDING", dueAt: until } });
+  await prisma.event.create({ data: { leadId, type: "followup.deferred", payload: { kind, until: until.toISOString() } } });
+  return true;
+}
+
 /**
  * Worker tick: send every PENDING follow-up past dueAt. Claiming flips PENDING → SENDING with a
  * conditional update, so two ticks never send one twice. A lead that has since opted out, gone junk,
@@ -401,8 +474,8 @@ export async function sendDueFollowUps(now = new Date()): Promise<number> {
       continue;
     }
 
-    if (f.kind === "no_reply_call") {
-      // Never call a buyer who answered. Could not check = do not call either.
+    if (f.kind === "call_offer" || f.kind === "no_reply_call") {
+      // Only for a buyer who never answered. Could not check = do not send either.
       const replied = await buyerReplied(lead, f.createdAt);
       if (replied !== false) {
         const reason = replied ? "buyer_replied" : "reply_check_failed";
@@ -410,26 +483,31 @@ export async function sendDueFollowUps(now = new Date()): Promise<number> {
         await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind: f.kind, reason } } });
         continue;
       }
-      const call = await startNoReplyCall(lead, "no_reply_timer", now);
-      if (call.outcome === "deferred" && call.until) {
-        await prisma.followUp.update({ where: { id: f.id }, data: { status: "PENDING", dueAt: call.until } });
-        continue;
-      }
-      const status = call.outcome === "started" ? "SENT" : call.outcome === "not_configured" ? "LOGGED" : call.outcome === "not_callable" ? "SKIPPED" : "FAILED";
-      await prisma.followUp.update({ where: { id: f.id }, data: { status, sentAt: new Date(), error: call.error ?? (call.outcome === "started" ? null : call.outcome) } });
+      if (await heldForMorning(f.id, lead.id, f.kind, now)) continue;
+      const outcome = await offerCall(lead, "no_reply");
+      await prisma.followUp.update({ where: { id: f.id }, data: { status: sendStatus(outcome), sentAt: new Date(), error: outcome === "failed" ? "send_failed" : null } });
       sent++;
       continue;
     }
 
     if (f.kind === NO_ACK_CALL) {
-      // Held from the night before: call only if no rep has called the buyer since.
+      // Held from the night before: offer a call only if no rep has called the buyer since.
       const acked = await prisma.escalation.findFirst({ where: { leadId: lead.id, status: "ACKED", ackedAt: { gte: f.createdAt } }, select: { id: true } });
       if (acked) {
         await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: "rep_acked" } });
         await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind: f.kind, reason: "rep_acked" } } });
         continue;
       }
-      const call = await startNoReplyCall(lead, "rep_no_ack", now);
+      if (await heldForMorning(f.id, lead.id, f.kind, now)) continue;
+      const outcome = await offerCall(lead, "rep_no_ack");
+      await prisma.followUp.update({ where: { id: f.id }, data: { status: sendStatus(outcome), sentAt: new Date(), error: outcome === "failed" ? "send_failed" : null } });
+      sent++;
+      continue;
+    }
+
+    if (f.kind === REQUESTED_CALL) {
+      // The buyer asked for a call at night: call now, in the morning.
+      const call = await startNoReplyCall(lead, "buyer_tap", now);
       if (call.outcome === "deferred" && call.until) {
         await prisma.followUp.update({ where: { id: f.id }, data: { status: "PENDING", dueAt: call.until } });
         continue;
@@ -441,7 +519,7 @@ export async function sendDueFollowUps(now = new Date()): Promise<number> {
     }
 
     const result = await sendBuyerTemplate(lead, f.kind as TemplateKind);
-    const status = result.outcome === "sent" ? "SENT" : result.outcome === "logged" ? "LOGGED" : result.outcome === "optout" ? "SKIPPED" : "FAILED";
+    const status = sendStatus(result.outcome);
     await prisma.followUp.update({ where: { id: f.id }, data: { status, sentAt: new Date(), error: result.error ?? null } });
     sent++;
   }

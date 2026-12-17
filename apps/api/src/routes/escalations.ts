@@ -78,7 +78,7 @@ escalationsRouter.post("/demo/no-reply/:leadId", requireServer, async (req, res)
     return;
   }
   // Same path as the worker's no-reply timer, run now: the call, then precall_notice if it started.
-  const call = await startNoReplyCall(lead, "demo/no-reply");
+  const call = await startNoReplyCall(lead, "demo");
   if (call.outcome === "not_callable") {
     res.status(409).json({ error: "not_callable", message: "Only consenting, non-junk, real leads get a call." });
   } else if (call.outcome === "not_configured") {

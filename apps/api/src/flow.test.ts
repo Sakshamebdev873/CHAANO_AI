@@ -335,7 +335,7 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
     expect(timeout.payload).toMatchObject({ backupSkipped: "closed" });
   });
 
-  it("no rep acks at night: the buyer's call waits for 9 am, and is dropped if a rep calls first", async () => {
+  it("no rep acks at night: the call offer waits for 9 am, and is dropped if a rep calls first", async () => {
     const saved = { start: env.CALL_START_HOUR, end: env.CALL_END_HOUR };
     Object.assign(env, { CALL_START_HOUR: 9, CALL_END_HOUR: 21 });
     try {
@@ -349,8 +349,8 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
       expect(held).toMatchObject({ status: "PENDING", dueAt: morning });
       expect(await prisma.event.count({ where: { type: "call.deferred" } })).toBe(1);
 
-      // Not yet at 8:59; at 9:00 the call goes (logged here: no voicebot in tests).
-      const noAckLogged = () => prisma.event.count({ where: { type: "call.logged", payload: { path: ["via"], equals: "rep_no_ack" } } });
+      // Not yet at 8:59; at 9:00 the buyer is asked whether they want a call (never called unasked).
+      const noAckLogged = () => prisma.event.count({ where: { type: "call.offered", payload: { path: ["via"], equals: "rep_no_ack" } } });
       await sendDueFollowUps(new Date(morning.getTime() - 60_000));
       expect(await prisma.followUp.findUniqueOrThrow({ where: { id: held.id } })).toMatchObject({ status: "PENDING" });
       expect(await noAckLogged()).toBe(0);
@@ -432,7 +432,7 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
     expect(twice.body.already).toBe(true);
   });
 
-  it("no ack by dueAt: the worker escalates once to the backup rep and voice-calls the buyer once", async () => {
+  it("no ack by dueAt: the worker escalates once to the backup rep and offers the buyer a call once", async () => {
     await save(HOT);
     const later = new Date(Date.now() + 16 * 60_000);
 
@@ -445,7 +445,7 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
       ["Bharat", "PENDING"],
     ]);
 
-    // No rep called in time: the voicebot calls the buyer (logged here, no voicebot in tests).
+    // No rep called in time: the buyer gets call_offer (logged here, no template in tests), never an unasked call.
     const noAckCalls = () => prisma.event.count({ where: { type: { startsWith: "call." }, payload: { path: ["via"], equals: "rep_no_ack" } } });
     expect(await noAckCalls()).toBe(1);
 

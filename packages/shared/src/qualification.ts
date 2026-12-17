@@ -87,6 +87,8 @@ export const qualificationPayloadSchema = z
      * Noted for the expert; the chat goes on. Not a handoff.
      */
     open_question: text.transform((s) => s?.slice(0, 300)),
+    /** The buyer asked for a call ("mujhe call karo"): the AI calls them (consent logged). */
+    call_request: flag,
     /** broker / rent / commercial / other_city / student / job_seeker / competitor / optout */
     disqualifier: text,
     /** Questions the lead actually answered. */

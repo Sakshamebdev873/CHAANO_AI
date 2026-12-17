@@ -101,6 +101,10 @@ describe("templateParams", () => {
   it("precall_notice: name, project", () => {
     expect(mod.templateParams("precall_notice", lead)).toEqual(["Rahul", "Demo Heights"]);
   });
+
+  it("call_offer: name, project", () => {
+    expect(mod.templateParams("call_offer", { ...lead, firstName: "Asha" })).toEqual(["Asha", "Demo Heights"]);
+  });
 });
 
 describe("followUpDue", () => {
@@ -123,6 +127,10 @@ describe("followUpDue", () => {
 
   it("no-reply call NO_REPLY_CALL_MINUTES after the opener (default 60)", () => {
     expect(mod.followUpDue("no_reply_call", { visitSlot: null }, NOW)?.getTime()).toBe(NOW.getTime() + 60 * 60_000);
+  });
+
+  it("call offer NO_REPLY_CALL_MINUTES after the opener", () => {
+    expect(mod.followUpDue("call_offer", { visitSlot: null }, NOW)?.getTime()).toBe(NOW.getTime() + 60 * 60_000);
   });
 
   it("nurture 72 h after turning warm", () => {

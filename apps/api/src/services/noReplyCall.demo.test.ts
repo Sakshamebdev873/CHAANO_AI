@@ -41,7 +41,7 @@ describe("startNoReplyCall with DEMO_CALL_TO", () => {
   });
 
   it("calls the demo phone and sends the pre-call notice there, not to the buyer", async () => {
-    const r = await startNoReplyCall(lead, "rep_no_ack");
+    const r = await startNoReplyCall(lead, "buyer_tap");
     expect(r).toMatchObject({ outcome: "started", precall: "sent" });
     expect(k.phoneCall).toHaveBeenCalledWith("+919812399999", "Rahul");
     expect(k.sendTemplate).toHaveBeenCalledWith(expect.objectContaining({ to: "+919812399999", templateName: "precall_notice" }));
@@ -57,7 +57,7 @@ describe("startNoReplyCall with DEMO_CALL_TO", () => {
     const saved = { start: env.CALL_START_HOUR, end: env.CALL_END_HOUR };
     Object.assign(env, { CALL_START_HOUR: 9, CALL_END_HOUR: 21 });
     try {
-      expect((await startNoReplyCall(lead, "rep_no_ack", new Date("2026-12-16T23:00:00+05:30"))).outcome).toBe("started");
+      expect((await startNoReplyCall(lead, "buyer_tap", new Date("2026-12-16T23:00:00+05:30"))).outcome).toBe("started");
     } finally {
       Object.assign(env, { CALL_START_HOUR: saved.start, CALL_END_HOUR: saved.end });
     }

@@ -39,7 +39,7 @@ beforeEach(() => vi.clearAllMocks());
 describe("startNoReplyCall", () => {
   it("call fails: no pre-call notice, the failure is on the timeline", async () => {
     k.phoneCall.mockRejectedValueOnce(new KippsError("Error creating phone call", 400, { detail: "Error creating phone call" }));
-    const r = await startNoReplyCall(lead, "test");
+    const r = await startNoReplyCall(lead, "demo");
     expect(r).toMatchObject({ outcome: "failed", status: 400 });
     expect(r.precall).toBeUndefined();
     expect(k.sendTemplate).not.toHaveBeenCalled();
@@ -48,14 +48,14 @@ describe("startNoReplyCall", () => {
 
   it("call starts: then the pre-call notice goes out", async () => {
     k.phoneCall.mockResolvedValueOnce({ id: "call-1" });
-    const r = await startNoReplyCall(lead, "test");
+    const r = await startNoReplyCall(lead, "demo");
     expect(r).toMatchObject({ outcome: "started", precall: "sent" });
     expect(k.sendTemplate).toHaveBeenCalledWith(expect.objectContaining({ to: lead.phone, templateName: "precall_notice" }));
     expect(eventTypes()).toEqual(["call.started", "template.sent"]);
   });
 
   it("opted-out or junk leads are never called", async () => {
-    expect((await startNoReplyCall({ ...lead, stage: "OPTOUT" }, "test")).outcome).toBe("not_callable");
+    expect((await startNoReplyCall({ ...lead, stage: "OPTOUT" }, "demo")).outcome).toBe("not_callable");
     expect(k.phoneCall).not.toHaveBeenCalled();
   });
 
@@ -64,14 +64,14 @@ describe("startNoReplyCall", () => {
     Object.assign(env, { CALL_START_HOUR: 9, CALL_END_HOUR: 21 });
     try {
       const night = new Date("2026-12-16T22:30:00+05:30");
-      const r = await startNoReplyCall(lead, "rep_no_ack", night);
+      const r = await startNoReplyCall(lead, "buyer_tap", night);
       expect(r).toMatchObject({ outcome: "deferred", until: new Date("2026-12-17T09:00:00+05:30") });
       expect(k.phoneCall).not.toHaveBeenCalled();
       expect(k.sendTemplate).not.toHaveBeenCalled();
       expect(eventTypes()).toEqual(["call.deferred"]);
 
       k.phoneCall.mockResolvedValueOnce({ id: "call-2" });
-      expect((await startNoReplyCall(lead, "rep_no_ack", new Date("2026-12-17T09:00:00+05:30"))).outcome).toBe("started");
+      expect((await startNoReplyCall(lead, "buyer_tap", new Date("2026-12-17T09:00:00+05:30"))).outcome).toBe("started");
     } finally {
       Object.assign(env, { CALL_START_HOUR: saved.start, CALL_END_HOUR: saved.end });
     }
