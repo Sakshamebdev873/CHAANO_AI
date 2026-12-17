@@ -75,7 +75,19 @@ export interface FunnelStats {
   junkBySource: { source: string; total: number; junk: number; hot: number }[];
   junkByReason: { reason: string; count: number }[];
   escalations: { pending: number; escalated: number; acked: number; medianAckMinutes: number | null };
+  /** Site visits: booked → attended ("Pahunch gaya") → no-show → post-visit feedback. */
+  visits: { booked: number; attended: number; noShow: number; feedback: { good: number; ok: number; bad: number } };
+  /** Median seconds from enquiry to our first WhatsApp. */
+  speedToLead: { medianSeconds: number | null; count: number };
   updatedAt: string;
+}
+
+/** 42 → "42 s", 150 → "2.5 min", 7200 → "2 h". */
+export function durationText(seconds: number | null | undefined): string {
+  if (seconds == null) return "–";
+  if (seconds < 90) return `${Math.round(seconds)} s`;
+  if (seconds < 5400) return `${Math.round((seconds / 60) * 10) / 10} min`;
+  return `${Math.round((seconds / 3600) * 10) / 10} h`;
 }
 
 /** An open escalation: a Hot lead waiting on a rep's call (PENDING) or handed to the backup (ESCALATED). */

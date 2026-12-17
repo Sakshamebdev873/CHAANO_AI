@@ -201,6 +201,7 @@ leadsRouter.get("/api/leads/:id", requireServer, async (req, res) => {
       qualifications: { orderBy: { createdAt: "desc" } },
       escalations: { orderBy: { createdAt: "desc" }, include: { rep: true } },
       events: { orderBy: { createdAt: "asc" }, take: 200 },
+      consents: { orderBy: { at: "asc" } },
     },
   });
   if (!lead) {

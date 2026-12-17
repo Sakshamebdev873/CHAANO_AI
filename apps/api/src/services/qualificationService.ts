@@ -217,6 +217,8 @@ async function scoreAndPersist(
           downPaymentGapInr: loan.check.gapInr,
         }
       : {}),
+    // The buyer messaged first and Riya answered: that reply is our first contact (speed to lead).
+    ...(lead.firstContactAt ? {} : { firstContactAt: new Date() }),
     // Every save is the buyer talking: the 7-day follow-up window restarts.
     lastInboundAt: new Date(),
   };

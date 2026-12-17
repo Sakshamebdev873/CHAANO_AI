@@ -17,7 +17,7 @@ statsRouter.get("/api/stats/funnel", requireServer, async (req, res) => {
   const where: Prisma.LeadWhereInput = scope === "all" ? {} : { isSimulated: scope === "simulated" };
   const sim = scope === "all" ? Prisma.empty : Prisma.sql`AND "isSimulated" = ${scope === "simulated"}`;
 
-  const [totals, tiers, stages, bySource, byReason, escalations, ackTimes] = await Promise.all([
+  const [totals, tiers, stages, bySource, byReason, escalations, ackTimes, visits, firstReplies] = await Promise.all([
     prisma.lead.aggregate({ where, _count: { _all: true }, _sum: { enquiryCount: true } }),
     prisma.lead.groupBy({ by: ["tier"], where, _count: { _all: true } }),
     prisma.lead.groupBy({ by: ["stage"], where, _count: { _all: true } }),
@@ -34,6 +34,8 @@ statsRouter.get("/api/stats/funnel", requireServer, async (req, res) => {
       GROUP BY 1 ORDER BY count DESC LIMIT 10`,
     prisma.escalation.groupBy({ by: ["status"], where: { lead: where }, _count: { _all: true } }),
     prisma.escalation.findMany({ where: { lead: where, status: "ACKED", ackedAt: { not: null } }, select: { createdAt: true, ackedAt: true }, take: 500 }),
+    visitFunnel(where),
+    prisma.lead.findMany({ where: { ...where, firstContactAt: { not: null } }, select: { createdAt: true, firstContactAt: true }, take: 2000 }),
   ]);
 
   const tierCount = (t: string | null) => tiers.find((x) => x.tier === t)?._count._all ?? 0;
@@ -66,6 +68,29 @@ statsRouter.get("/api/stats/funnel", requireServer, async (req, res) => {
     junkBySource: bySource.map((r) => ({ source: r.source ?? "unknown", total: Number(r.total), junk: Number(r.junk), hot: Number(r.hot) })),
     junkByReason: byReason.map((r) => ({ reason: r.reason ?? "unspecified", count: Number(r.count) })),
     escalations: { pending: escCount("PENDING"), escalated: escCount("ESCALATED"), acked: escCount("ACKED"), medianAckMinutes: median },
+    visits,
+    speedToLead: speedToLead(firstReplies),
     updatedAt: new Date().toISOString(),
   });
 });
+
+/** Booked → attended ("Pahunch gaya") → no-show → feedback. Our own funnel data, since no market data exists. */
+async function visitFunnel(where: Prisma.LeadWhereInput) {
+  const [booked, attended, noShow, feedback] = await Promise.all([
+    prisma.lead.count({ where: { ...where, visitSlotText: { not: null } } }),
+    prisma.lead.count({ where: { ...where, visitAttendedAt: { not: null } } }),
+    prisma.lead.count({ where: { ...where, events: { some: { type: "visit.no_show" } } } }),
+    prisma.lead.groupBy({ by: ["visitFeedback"], where: { ...where, visitFeedback: { not: null } }, _count: { _all: true } }),
+  ]);
+  const fb = (k: string) => feedback.find((f) => f.visitFeedback === k)?._count._all ?? 0;
+  return { booked, attended, noShow, feedback: { good: fb("good"), ok: fb("ok"), bad: fb("bad") } };
+}
+
+/** Median seconds from the enquiry to our first message (same middle-element rule as the ack median). */
+export function speedToLead(rows: { createdAt: Date; firstContactAt: Date | null }[]): { medianSeconds: number | null; count: number } {
+  const secs = rows
+    .filter((r) => r.firstContactAt)
+    .map((r) => Math.max(0, ((r.firstContactAt as Date).getTime() - r.createdAt.getTime()) / 1000))
+    .sort((a, b) => a - b);
+  return { medianSeconds: secs.length ? Math.round(secs[Math.floor(secs.length / 2)] as number) : null, count: secs.length };
+}

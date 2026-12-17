@@ -323,6 +323,7 @@ export async function sendLeadOpener(lead: Lead, now = new Date()): Promise<Open
   if (claimed.count === 0) return "skipped:not_new";
 
   const result = await sendBuyerTemplate(lead, "lead_opener");
+  if (result.outcome === "sent") await prisma.lead.updateMany({ where: { id: lead.id, firstContactAt: null }, data: { firstContactAt: new Date() } });
   if (result.outcome !== "sent") await prisma.lead.updateMany({ where: { id: lead.id, stage: "CONTACTED" }, data: { stage: "NEW" } });
   // No reply by then → "shall we call you?" (the worker checks for a reply first). The call itself waits for the buyer's tap.
   else await plan(lead, "call_offer", now);

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import type { EscalationRow, FunnelStats, Scope } from "@/lib/api";
+import { type EscalationRow, type FunnelStats, type Scope, durationText } from "@/lib/api";
 import { timeLeft } from "@/lib/time-left";
 import { nf, useNow, usePoll } from "@/lib/use-poll";
 import { JUNK_TEXT } from "./lead-labels";
@@ -51,7 +51,21 @@ export function OverviewBoard() {
     ["Junk removed", s ? nf.format(s.tiers.JUNK) : "–", s ? "before any call" : ""],
     ["Site visits booked", s ? nf.format(s.visitsBooked) : "–", s ? `${nf.format(s.optedOut)} opted out` : ""],
     ["Median time to call", median != null ? `${median} min` : "–", s ? `${nf.format(s.escalations.pending)} waiting · ${nf.format(s.escalations.escalated)} with backup` : ""],
+    [
+      "Speed to lead",
+      s ? durationText(s.speedToLead.medianSeconds) : "–",
+      s ? (s.speedToLead.count ? `median first reply · ${nf.format(s.speedToLead.count)} leads` : "no first replies yet") : "",
+    ],
   ];
+
+  const vf = s?.visits;
+  const visitSteps: [string, number, string][] = vf
+    ? [
+        ["Visits booked", vf.booked, ""],
+        ["Buyer arrived", vf.attended, "tapped \"Pahunch gaya\""],
+        ["Liked it", vf.feedback.good, `${nf.format(vf.feedback.ok)} okay · ${nf.format(vf.feedback.bad)} didn't like it`],
+      ]
+    : [];
 
   return (
     <>
@@ -152,6 +166,35 @@ export function OverviewBoard() {
           </ol>
         </section>
       </div>
+
+      <section className="dash-c" aria-labelledby="visit-t">
+        <div className="dash-c-h">
+          <h2 id="visit-t" className="dash-h2">
+            Visit funnel
+          </h2>
+          <span className="dash-note">
+            {vf ? `${nf.format(vf.noShow)} no-show${vf.noShow === 1 ? "" : "s"} · arrival from the buyer's own tap, no QR` : "Booked → arrived → feedback"}
+          </span>
+        </div>
+        <ol className="dash-c-b grid gap-3 sm:grid-cols-3" aria-label="Visit funnel">
+          {visitSteps.map(([label, value, note], i) => (
+            <li key={label}>
+              <div className="flex justify-between gap-4 text-[13px]">
+                <span className={i === visitSteps.length - 1 ? "font-medium" : "text-soft"}>{label}</span>
+                <span className="num">
+                  {nf.format(value)}
+                  {i > 0 ? <span className="ml-2 text-faint">{pct(value, vf?.booked ?? 0)}</span> : null}
+                </span>
+              </div>
+              <span className={`dash-bar mt-1.5 ${i === visitSteps.length - 1 ? "" : "dim"}`} aria-hidden>
+                <i style={{ width: `${Math.max(value > 0 ? 1.5 : 0, (value / Math.max(1, vf?.booked ?? 0)) * 100)}%` }} />
+              </span>
+              {note ? <p className="mt-1 text-[12px] text-faint">{note}</p> : null}
+            </li>
+          ))}
+          {!s ? <li className="text-faint">Loading…</li> : null}
+        </ol>
+      </section>
 
       <div className="dash-grid lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
         <section className="dash-c" aria-labelledby="src-t">

@@ -3,8 +3,8 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { JUNK_TEXT, TierBadge } from "@/components/lead-labels";
 import { MarkCalledButton } from "@/components/mark-called-button";
-import { STAGE_LABEL, formatPhone } from "@/lib/api";
-import { EVENT_TEXT, eventDetail, type LeadDetail, openQuestions, when } from "@/lib/lead-detail";
+import { STAGE_LABEL, durationText, formatPhone } from "@/lib/api";
+import { EVENT_TEXT, FEEDBACK_TEXT, eventDetail, type LeadDetail, openQuestions, when } from "@/lib/lead-detail";
 import { serverApi } from "@/lib/server-api";
 import { requireSession } from "@/lib/session";
 
@@ -40,6 +40,19 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
   const junkText = lead.junkReason ? (JUNK_TEXT[lead.junkReason] ?? lead.junkReason) : null;
   const why = isJunk ? (junkText ?? lead.whyHot) : (lead.whyHot ?? junkText);
   const questions = openQuestions(lead.events);
+  const inr = (n: number) => (n >= 1e7 ? `₹${Math.round(n / 1e6) / 10}Cr` : n >= 1e5 ? `₹${Math.round(n / 1e4) / 10}L` : `₹${Math.round(n / 1e3)}k`);
+  const noShow = lead.events.some((e) => e.type === "visit.no_show");
+  const visitStatus = lead.visitAttendedAt
+    ? `Arrived ${when.format(new Date(lead.visitAttendedAt))}${lead.visitFeedback ? ` · ${FEEDBACK_TEXT[lead.visitFeedback] ?? lead.visitFeedback}` : ""}`
+    : noShow
+      ? "No-show"
+      : lead.visitSlotText
+        ? "Booked"
+        : null;
+  const loanCheck = lead.affordability
+    ? `${lead.affordability === "yes" ? "Fits" : lead.affordability === "stretch" ? "Stretch" : "Short"}${lead.downPaymentGapInr ? ` · down payment short ${inr(lead.downPaymentGapInr)}` : ""}${lead.monthlyIncome ? ` · income ${inr(lead.monthlyIncome)}/mo` : ""}`
+    : null;
+  const firstReply = lead.firstContactAt ? durationText((Date.parse(lead.firstContactAt) - Date.parse(lead.createdAt)) / 1000) : null;
 
   // Only rows that have a value: an empty field is left out, not shown as "–".
   const details = (
@@ -52,9 +65,14 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
       ["Purpose", lead.purpose],
       ["Decides", lead.decisionMaker],
       ["Site visit", lead.visitSlotText],
+      ["Visit", visitStatus],
+      ["Objection", lead.objection],
+      ["Loan check", loanCheck],
+      ["Updates", lead.followUpOptIn == null ? null : lead.followUpOptIn ? "Opted in" : "Said no"],
       ["Sources", lead.sources.length ? `${lead.sources.join(", ")}${lead.enquiryCount > 1 ? ` · ${lead.enquiryCount} enquiries` : ""}` : null],
       ["Consent", lead.consentSource],
       ["Came in", when.format(new Date(lead.createdAt))],
+      ["First reply in", firstReply],
     ] as [string, string | null][]
   ).filter((row): row is [string, string] => Boolean(row[1]));
 

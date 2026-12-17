@@ -32,6 +32,18 @@ export interface LeadDetail {
   isSimulated: boolean;
   kippsSyncedAt: string | null;
   createdAt: string;
+  firstContactAt: string | null;
+  lastInboundAt: string | null;
+  visitAttendedAt: string | null;
+  visitFeedback: string | null;
+  objection: string | null;
+  followUpOptIn: boolean | null;
+  monthlyIncome: number | null;
+  existingEmi: number | null;
+  savingsInr: number | null;
+  affordability: string | null;
+  downPaymentGapInr: number | null;
+  consents: { id: string; kind: string; source: string; at: string }[];
   qualifications: { id: string; source: string; score: number | null; tier: string | null; summary: string | null; fields: { signals?: Signal[] }; createdAt: string }[];
   escalations: { id: string; status: string; dueAt: string; ackedAt: string | null; rep: { name: string; isBackup: boolean } }[];
   events: { id: string; type: string; payload: Record<string, unknown>; createdAt: string }[];
@@ -78,7 +90,38 @@ export const EVENT_TEXT: Record<string, string> = {
   "family.opened": "Family opened the project page",
   "family.visit_booked": "Family picked a visit slot",
   "family.joined": "Family will join the visit",
+  "buyer.tap": "Buyer tapped a button",
+  "tap.logged": "Buyer tap noted",
+  "call.offered": "Asked the buyer if they want a call",
+  "call.declined": "Buyer said WhatsApp is fine, no call",
+  "call.deferred": "Call held until 9 am",
+  "followup.deferred": "Follow-up held until 9 am",
+  "visit.attended": "Buyer arrived at the site (tapped \"Pahunch gaya\")",
+  "visit.no_show": "Buyer did not turn up for the visit",
+  "visit.reschedule_requested": "Buyer wants a new visit time",
+  "visit.feedback": "Buyer said how the visit went",
+  "visit.feedback_card": "Post-visit card for the rep",
+  "visit.objection": "What the buyer did not like",
+  "arrived.sent": "Rep told the buyer has arrived",
+  "arrived.logged": "Arrival note for the rep ready (template not connected yet)",
+  "arrived.failed": "Arrival note to the rep failed",
+  "consent.whatsapp_optin": "Consent: WhatsApp opt-in",
+  "consent.updates_optin": "Consent: wants updates after 7 days",
+  "consent.updates_optout": "Consent: no updates, please",
+  "consent.optout": "Consent: STOP, no more messages",
+  "consent.call_request": "Consent: buyer asked for a call",
 };
+
+export const CONSENT_TEXT: Record<string, string> = {
+  whatsapp_optin: "WhatsApp opt-in",
+  updates_optin: "Updates: yes",
+  updates_optout: "Updates: no",
+  optout: "STOP",
+  optin_again: "Opted in again",
+  call_request: "Asked for a call",
+};
+
+export const FEEDBACK_TEXT: Record<string, string> = { good: "Bahut achhi", ok: "Theek thi", bad: "Pasand nahi aayi" };
 
 export function eventDetail(e: LeadDetail["events"][number]): string {
   const p = e.payload;
@@ -96,8 +139,15 @@ export function eventDetail(e: LeadDetail["events"][number]): string {
   if (e.type === "card.undelivered" && p.message) return String(p.message);
   if (e.type.startsWith("escalation.") && p.rep) return String(p.rep);
   if (e.type === "human.handoff") return [String(p.reason ?? "").replace(/_/g, " "), p.note].filter(Boolean).map(String).join(" · ");
+  if (e.type === "buyer.tap") return String(p.tap ?? "").replace(/_/g, " ");
+  if (e.type === "visit.feedback") return FEEDBACK_TEXT[String(p.feedback)] ?? String(p.feedback ?? "");
+  if (e.type === "visit.objection") return String(p.objection ?? "");
+  if (e.type === "call.offered") return p.via === "rep_no_ack" ? "no rep called in time" : "buyer did not reply";
+  if (e.type.startsWith("consent.") && p.source) return String(p.source).replace(/_/g, " ");
+  if (e.type === "arrived.sent" || e.type === "arrived.logged") return String(p.rep ?? "");
   if (e.type === "call.started" || e.type === "call.logged") {
-    const why = p.via === "rep_no_ack" ? "no rep called in time" : p.via === "no_reply_timer" ? "buyer did not reply" : p.via;
+    const why =
+      p.via === "buyer_tap" ? "buyer tapped \"Haan, call karo\"" : p.via === "chat_request" ? "buyer asked in the chat" : p.via === "rep_no_ack" ? "no rep called in time" : p.via === "no_reply_timer" ? "buyer did not reply" : p.via;
     return [why, p.demoTo ? `demo: rang ${String(p.demoTo)}` : null].filter(Boolean).map(String).join(" · ");
   }
   if (e.type === "call.failed") return [p.body ?? p.message, p.via].filter(Boolean).map(String).join(" · ");
