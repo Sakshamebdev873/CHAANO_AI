@@ -145,6 +145,20 @@ describe.skipIf(!run)("live test 18 Dec (db)", { timeout: 30_000 }, () => {
     expect(again).toContain("already booked");
   });
 
+  it("a HOT buyer's next question does not card the rep again after a timeout; a new visit time does", async () => {
+    await save({ name: "Rohit", visit_slot: "Saturday 4pm" });
+    await prisma.escalation.updateMany({ data: { status: "ESCALATED" } });
+    await save({ bhk: "3BHK", wants_cost_sheet: "true" });
+    await save({ visit_slot: "Saturday 4pm", loan_status: "pre-approved" });
+    expect(await prisma.escalation.count()).toBe(1);
+    await save({ visit_slot: "Sunday 11am" });
+    expect(await prisma.escalation.count()).toBe(2);
+    // Hours later nobody has called: the buyer writing again is worth a new card.
+    await prisma.escalation.updateMany({ data: { status: "ESCALATED", createdAt: new Date(Date.now() - 7 * HOUR) } });
+    await save({ notes: "possession kab hai" });
+    expect(await prisma.escalation.count()).toBe(3);
+  });
+
   it("the tap and Riya's save at the same moment make one call", async () => {
     await save({ name: "Rohit" });
     const l = await lead();
@@ -157,7 +171,7 @@ describe.skipIf(!run)("live test 18 Dec (db)", { timeout: 30_000 }, () => {
     await save({ visit_slot: "Saturday 4pm" });
     await prisma.lead.updateMany({ data: { visitSlot: new Date() } });
     const at = new Date();
-    const chats = async () => [{ phone: PHONE, messages: [{ role: "user", content: "Button: Pahunch gaya", at }] }];
+    const chats = async () => [{ phone: PHONE, manual: false, messages: [{ role: "user", content: "Button: Pahunch gaya", at }] }];
     const spy = vi.spyOn(prisma.lead, "updateMany").mockRejectedValueOnce(new Error("db blip"));
     expect(await detectBuyerTaps(new Date(), chats)).toBe(0);
     spy.mockRestore();

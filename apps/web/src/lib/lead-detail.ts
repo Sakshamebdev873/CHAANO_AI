@@ -97,6 +97,7 @@ export const EVENT_TEXT: Record<string, string> = {
   "call.deferred": "Call held until 9 am",
   "followup.deferred": "Follow-up held until 9 am",
   "visit.attended": "Buyer arrived at the site (tapped \"Pahunch gaya\")",
+  "visit.confirmed": "Buyer confirmed they are coming",
   "visit.no_show": "Buyer did not turn up for the visit",
   "visit.reschedule_requested": "Buyer wants a new visit time",
   "visit.feedback": "Buyer said how the visit went",

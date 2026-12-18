@@ -147,17 +147,25 @@ async function createOnce(args: {
   }
 }
 
+/** After a card nobody acted on, a save with nothing new (a price question) does not send another for this long. */
+const RECARD_QUIET_MS = 6 * 60 * 60 * 1000;
+
 /**
  * Open an escalation for a HOT lead, once. A lead that already has an open (PENDING) or ACKED one
- * keeps it, so a second qualification save does not send a second card.
+ * keeps it, so a second qualification save does not send a second card. routine: this save brings no news for
+ * the rep, so a card that timed out recently is enough (it still waits in the queue).
  */
-export async function openEscalation(leadId: string, opts: { why?: string; afterAck?: boolean } = {}): Promise<Escalation | null> {
+export async function openEscalation(leadId: string, opts: { why?: string; afterAck?: boolean; routine?: boolean } = {}): Promise<Escalation | null> {
   // afterAck: a new reason to call (post-visit feedback) after the rep already called once.
   const open = await prisma.escalation.findFirst({ where: { leadId, status: { in: opts.afterAck ? ["PENDING"] : ["PENDING", "ACKED"] } } });
   if (open) {
     // The rep already has a card for this buyer, but not this news (visit feedback and why): send it on the same one.
     if (opts.afterAck) await sendCard(await prisma.escalation.findUniqueOrThrow({ where: { id: open.id }, include: { rep: true, lead: true } }), opts.why);
     return open;
+  }
+  if (opts.routine) {
+    const recent = await prisma.escalation.findFirst({ where: { leadId, status: "ESCALATED", createdAt: { gte: new Date(Date.now() - RECARD_QUIET_MS) } }, orderBy: { createdAt: "desc" } });
+    if (recent) return recent;
   }
 
   const rep = (await pickRep(false)) ?? (await pickRep(true));
