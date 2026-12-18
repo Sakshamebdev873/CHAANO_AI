@@ -2,7 +2,7 @@ import { env } from "./env.js";
 import { logger } from "./lib/logger.js";
 import { checkDeliveries } from "./services/deliveryService.js";
 import { escalateDue } from "./services/escalationService.js";
-import { sendDueFollowUps } from "./services/followUpService.js";
+import { recoverInterrupted, sendDueFollowUps } from "./services/followUpService.js";
 import { detectHandoffs } from "./services/handoffWatch.js";
 import { detectRepAcks } from "./services/repAckWatch.js";
 import { detectBuyerTaps } from "./services/buyerTapWatch.js";
@@ -81,7 +81,10 @@ export function startWorker(): () => void {
 
   const timer = setInterval(() => void tick(), env.WORKER_INTERVAL_SECONDS * 1000);
   timer.unref();
-  void tick();
+  void recoverInterrupted()
+    .then((n) => n > 0 && logger.info({ n }, "follow-ups interrupted by a restart put back in line"))
+    .catch((err: unknown) => logger.error({ err }, "recovering interrupted follow-ups failed"))
+    .finally(() => void tick());
   void getEscalationSetting()
     .then((backup) =>
       logger.info(

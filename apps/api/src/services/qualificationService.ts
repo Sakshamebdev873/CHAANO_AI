@@ -29,7 +29,7 @@ import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { recordConsent } from "./consentService.js";
 import { openEscalation } from "./escalationService.js";
-import { afterQualification, objectionSaved, parseVisitSlot } from "./followUpService.js";
+import { afterQualification, objectionSaved, parseVisitSlot, rescheduleOpen } from "./followUpService.js";
 import { refreshKippsContact } from "./kippsSync.js";
 
 export interface SaveResult {
@@ -40,6 +40,10 @@ export interface SaveResult {
   stage: Stage;
   whyHot: string;
   kippsTier: Tier | null;
+  /** A site visit is booked (in this save or an earlier one). */
+  visitBooked: boolean;
+  /** Already HOT before this save: the "expert 15 minute mein call karenge" promise was made then. */
+  wasHot: boolean;
   /** Sach Sheet line for Riya (all-in cost with RERA), when the buyer asked the price and the BHK is known. */
   costSheet?: string;
   /** Loan Mitra's line for Riya, when this save carried income, EMIs or savings. */
@@ -177,6 +181,7 @@ async function scoreAndPersist(
 
   // A slot booked in an earlier save still counts: a later save without it must not drop the visit.
   const visitText = q.visit_slot ?? lead.visitSlotText ?? undefined;
+  const booking = await bookingFrom(q.visit_slot, lead);
   // Same for the other answers: the agent saves twice per chat, and the second save often carries only
   // what changed ("payment plan bhejo"). Without these a WARM lead fell to COLD and lost its nurture.
   const known = {
@@ -211,7 +216,14 @@ async function scoreAndPersist(
     ...(q.loan_status ? { loanStatus: q.loan_status } : {}),
     ...(q.purpose ? { purpose: q.purpose } : {}),
     ...(q.decision_maker && !familyAnswered ? { decisionMaker: q.decision_maker } : {}),
-    ...(visitText ? { visitSlotText: visitText, visitSlot: parseVisitSlot(visitText) } : {}),
+    ...(booking
+      ? {
+          visitSlotText: booking.text,
+          visitSlot: booking.at,
+          // A second visit starts fresh: without this its "Pahunch gaya" would be ignored.
+          ...(lead.visitAttendedAt ? { visitAttendedAt: null, visitFeedback: null } : {}),
+        }
+      : {}),
     ...(result.tier === "JUNK" ? { junkReason: `agent:${signals.disqualifier}` } : {}),
     ...(q.objection ? { objection: objectionText(q.objection) ?? null } : {}),
     ...(loan
@@ -291,7 +303,25 @@ async function scoreAndPersist(
   const said = loan && (q.monthly_income || q.existing_emi || q.savings) ? { loanCheck: loanCheckText(loan.check) } : {};
   const sheet = q.wants_cost_sheet ? costSheet(q.bhk ?? lead.bhk) : null;
   if (sheet) Object.assign(said, { costSheet: costSheetText(sheet, env.PROJECT_RERA, env.PROJECT_POSSESSION) });
-  return { result: { leadId: lead.id, created, ...shown, stage, kippsTier: theirs, ...noted, ...said }, persisted };
+  return { result: { leadId: lead.id, created, ...shown, stage, kippsTier: theirs, visitBooked: Boolean(visitText), wasHot: lead.tier === "HOT", ...noted, ...said }, persisted };
+}
+
+/**
+ * The booking this save makes or moves, or null when it leaves the visit as it is. Riya sends every answer she
+ * knows with each save, so the same slot comes back days later: "Saturday 4pm" read again on Sunday would move
+ * a finished visit to next week. The same words, or the same time said differently, are the same booking,
+ * unless the buyer asked to reschedule and nothing was planned since.
+ */
+async function bookingFrom(text: string | undefined, lead: Lead): Promise<{ text: string; at: Date | null } | null> {
+  if (!text) return null;
+  const at = parseVisitSlot(text);
+  if (!lead.visitSlotText) return { text, at };
+  const sameWords = questionKey(text) === questionKey(lead.visitSlotText);
+  // "Sat 4pm" for a visit that was last Saturday 4 pm now parses to the next one: still that visit, unless they say "next".
+  const weeks = at && lead.visitSlot ? (at.getTime() - lead.visitSlot.getTime()) / (7 * 86_400_000) : NaN;
+  const sameTime = weeks === 0 || (Number.isInteger(weeks) && !/\b(next|agle|agla|agli)\b|\d{4}|\b\d{1,2}(st|nd|rd|th)?\s+[a-z]{3}/i.test(text));
+  if (!sameWords && !sameTime) return { text, at };
+  return (await rescheduleOpen(lead.id)) ? { text, at } : null;
 }
 
 /**

@@ -154,7 +154,11 @@ async function createOnce(args: {
 export async function openEscalation(leadId: string, opts: { why?: string; afterAck?: boolean } = {}): Promise<Escalation | null> {
   // afterAck: a new reason to call (post-visit feedback) after the rep already called once.
   const open = await prisma.escalation.findFirst({ where: { leadId, status: { in: opts.afterAck ? ["PENDING"] : ["PENDING", "ACKED"] } } });
-  if (open) return open;
+  if (open) {
+    // The rep already has a card for this buyer, but not this news (visit feedback and why): send it on the same one.
+    if (opts.afterAck) await sendCard(await prisma.escalation.findUniqueOrThrow({ where: { id: open.id }, include: { rep: true, lead: true } }), opts.why);
+    return open;
+  }
 
   const rep = (await pickRep(false)) ?? (await pickRep(true));
   if (!rep) {
@@ -314,9 +318,9 @@ async function callBuyerAfterNoAck(leadId: string, now: Date): Promise<void> {
     const already = await prisma.event.findFirst({
       where: {
         leadId,
-        type: { in: ["call.offered", "call.deferred"] },
         createdAt: { gte: new Date(now.getTime() - NO_ACK_CALL_WINDOW_MS) },
-        payload: { path: ["via"], equals: "rep_no_ack" },
+        // Offered already, or the AI has just spoken to them: don't ask "shall we call you?" again.
+        OR: [{ type: { in: ["call.offered", "call.deferred"] }, payload: { path: ["via"], equals: "rep_no_ack" } }, { type: "call.started" }],
       },
       select: { id: true },
     });

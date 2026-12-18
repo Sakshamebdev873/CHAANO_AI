@@ -45,3 +45,33 @@ describe("loanCheck", () => {
     expect(text).not.toMatch(/\n/);
   });
 });
+
+// Found live on 18 Dec: "18 LPA" was read as ₹18,000 a month and the buyer was told "loan ~₹0".
+describe("income the way Indian buyers say it", () => {
+  it.each([
+    ["18 LPA", 150_000],
+    ["18 lpa", 150_000],
+    ["12 lakh per annum", 100_000],
+    ["package 24 lakh", 200_000],
+    ["CTC 18", 150_000],
+    ["saal ka 12 lakh", 100_000],
+    ["15 lakh", 125_000], // nobody in this price band earns 15 lakh a month
+    ["1.5-2 lakh", 200_000],
+    ["1 lakh 20 hazar", 120_000],
+    ["डेढ़ लाख", 150_000],
+    ["2 lakh mahine ka", 200_000],
+  ])("%s", (text, want) => expect(parseMonthlyInr(text)).toBe(want));
+
+  it("reads savings and EMIs in Devanagari and in two parts", () => {
+    expect(parseSavingsInr("बीस लाख")).toBe(20e5);
+    expect(parseSavingsInr("10-15 lakh")).toBe(15e5);
+    expect(parseEmiInr("koi EMI nahi")).toBe(0);
+    expect(parseEmiInr("nahi hai")).toBe(0);
+  });
+
+  it("does not quote a ₹0 loan when the EMIs already use up the income", () => {
+    const text = loanCheckText(loanCheck({ priceInr: 1e7, monthlyIncome: 30_000, existingEmi: 20_000, savingsInr: 20e5 }));
+    expect(text).not.toContain("₹0");
+    expect(text).toContain("estimate");
+  });
+});

@@ -1,12 +1,16 @@
 import type { BuyerTap } from "@chhaano/shared";
 import type { Lead } from "../generated/prisma/client.js";
+import { env } from "../env.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { recordConsent } from "./consentService.js";
 import { sendArrivedNotice } from "./escalationService.js";
-import { callOnRequest, openFeedbackCard, planFeedbackCard } from "./followUpService.js";
+import { callOnRequest, openFeedbackCard, pauseVisit, planFeedbackCard } from "./followUpService.js";
 
 const FEEDBACK: Partial<Record<BuyerTap, "good" | "ok" | "bad">> = { feedback_good: "good", feedback_ok: "ok", feedback_bad: "bad" };
+
+/** An arrival counts only for a booked visit, from this long before the slot ("aa gaya" two days early is something else). */
+const EARLY_ARRIVAL_MS = 6 * 60 * 60 * 1000;
 
 /** What each buyer tap does. Every tap is already on the timeline as `buyer.tap` before this runs. */
 export async function handleTap(lead: Lead, tap: BuyerTap, at: Date): Promise<void> {
@@ -21,7 +25,15 @@ export async function handleTap(lead: Lead, tap: BuyerTap, at: Date): Promise<vo
     case "no_call":
       await prisma.event.create({ data: { leadId: lead.id, type: "call.declined", payload: { at: iso } } });
       return;
+    case "coming":
+      await prisma.event.create({ data: { leadId: lead.id, type: "visit.confirmed", payload: { at: iso, slot: lead.visitSlotText } } });
+      return;
     case "arrived": {
+      const early = lead.visitSlot && !env.FOLLOWUP_DEMO_MINUTES && lead.visitSlot.getTime() - at.getTime() > EARLY_ARRIVAL_MS;
+      if (!lead.visitSlotText || early) {
+        await prisma.event.create({ data: { leadId: lead.id, type: "tap.logged", payload: { tap, at: iso, reason: early ? "visit_is_later" : "no_visit" } } });
+        return;
+      }
       // Proof of attendance (no QR): the first tap counts, the rep is told at once.
       const marked = await prisma.lead.updateMany({ where: { id: lead.id, visitAttendedAt: null }, data: { visitAttendedAt: at } });
       if (marked.count === 0) return;
@@ -32,6 +44,7 @@ export async function handleTap(lead: Lead, tap: BuyerTap, at: Date): Promise<vo
     case "reschedule":
       // Riya asks for a new slot in the chat; her save with the new visit_slot re-plans the visit sequence.
       await prisma.event.create({ data: { leadId: lead.id, type: "visit.reschedule_requested", payload: { at: iso, slot: lead.visitSlotText } } });
+      await pauseVisit(lead.id, at);
       return;
     case "feedback_good":
     case "feedback_ok":
@@ -41,7 +54,7 @@ export async function handleTap(lead: Lead, tap: BuyerTap, at: Date): Promise<vo
       await prisma.event.create({ data: { leadId: lead.id, type: "visit.feedback", payload: { feedback, at: iso } } });
       // Liked it: the rep calls now to book. Otherwise the card waits for Riya's "kya pasand nahi aaya?" answer.
       if (feedback === "good") await openFeedbackCard(updated);
-      else await planFeedbackCard(lead.id);
+      else await planFeedbackCard(lead.id, new Date(), at);
       return;
     }
     case "optin_yes":

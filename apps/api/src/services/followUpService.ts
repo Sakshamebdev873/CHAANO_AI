@@ -1,7 +1,8 @@
-import { normalizePhone } from "@chhaano/shared";
+import { normalizePhone, romanizeHindi } from "@chhaano/shared";
 import type { FollowUp, Lead } from "../generated/prisma/client.js";
 import { env } from "../env.js";
 import { KippsError, kipps } from "../lib/kipps.js";
+import { serialize } from "../lib/background.js";
 import { callWindowOpensAt } from "../lib/ist.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
@@ -101,11 +102,13 @@ export function agentDateHints(slotText: string | null | undefined, now = new Da
 /**
  * A visit slot as the chat wrote it → a real time. Understands ISO ("2026-12-21T11:00+05:30") and
  * "Sat 21 Dec, 11am" / "21 December 11:30 AM" (read as IST). No year: the next such date from `now`.
+ * "kal 4 baje", "aaj shaam 5 baje" and Devanagari ("शनिवार शाम चार बजे") read too. An hour from 1 to 7 with no
+ * am/pm is the afternoon: nobody visits a site at 4 am.
  * Anything vaguer ("kal shaam", "weekend") gives null: the slot stays text only.
  */
 export function parseVisitSlot(text: string | null | undefined, now = new Date()): Date | null {
   if (!text) return null;
-  const t = text.trim();
+  const t = /[ऀ-ॿ]/.test(text) ? romanizeHindi(text).trim() : text.trim();
   const iso = /^(\d{4})-(\d{2})-(\d{2})(.*)$/.exec(t);
   if (iso) {
     // An explicit offset ("…T11:00:00+05:30", "…Z") is taken as given. Anything else is IST, never the
@@ -127,17 +130,10 @@ export function parseVisitSlot(text: string | null | undefined, now = new Date()
   const month = MONTHS.indexOf(date[2]!.slice(0, 3).toLowerCase());
   if (month < 0 || day < 1 || day > 31) return null;
 
-  const time = /\b(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)\b/i.exec(t.slice(date.index + date[0].length)) ?? /\b(\d{1,2})[:.](\d{2})\b/.exec(t.slice(date.index + date[0].length));
-  let hour = 11; // no time given: the demo's default visit hour
-  let minute = 0;
-  if (time) {
-    hour = Number(time[1]);
-    minute = time[2] ? Number(time[2]) : 0;
-    const ampm = time[3]?.toLowerCase();
-    if (ampm === "pm" && hour < 12) hour += 12;
-    if (ampm === "am" && hour === 12) hour = 0;
-    if (hour > 23 || minute > 59) return null;
-  }
+  const rest = t.slice(date.index + date[0].length);
+  const time = visitTime(rest);
+  if (!time && /\d{1,2}\s*(?:[:.]\s*\d{2}|am\b|pm\b|baje\b)/i.test(rest)) return null; // a time that makes no sense
+  const { hour, minute } = time ?? { hour: 11, minute: 0 }; // no time given: the demo's default visit hour
 
   const at = (year: number) => new Date(Date.UTC(year, month, day, hour, minute) - IST_OFFSET_MIN * 60_000);
   if (date[3]) return at(Number(date[3]));
@@ -164,11 +160,35 @@ function timeOf(text: string): { hour: number; minute: number } | null {
   return hour > 23 || minute > 59 ? null : { hour, minute };
 }
 
+/** timeOf for a buyer's own words: "4 baje" or "5:30" with no am/pm, subah or a leading zero is the afternoon. */
+function visitTime(text: string): { hour: number; minute: number } | null {
+  const time = timeOf(text);
+  if (!time) return null;
+  const plain = !/\b\d{1,2}(?:[:.]\d{2})?\s*(am|pm)\b|\b(subah|morning|raat)\b|\b0\d[:.]/i.test(text);
+  return plain && time.hour >= 1 && time.hour <= 7 ? { hour: time.hour + 12, minute: time.minute } : time;
+}
+
+const RELATIVE_DAY: [RegExp, number][] = [
+  [/\b(aaj|today)\b/i, 0],
+  [/\b(parso|parson|day after tomorrow)\b/i, 2],
+  [/\b(kal|tomorrow)\b/i, 1],
+];
+
+/** "kal 4 baje", "aaj shaam 5 baje", "tomorrow 11am" → that day, IST. Null without a time, or once it has passed. */
+function relativeSlot(text: string, now: Date): Date | null {
+  const add = RELATIVE_DAY.find(([re]) => re.test(text))?.[1];
+  const time = add === undefined ? null : visitTime(text);
+  if (add === undefined || !time) return null;
+  const ist = new Date(now.getTime() + IST_OFFSET_MIN * 60_000);
+  const at = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + add, time.hour, time.minute) - IST_OFFSET_MIN * 60_000);
+  return at.getTime() > now.getTime() ? at : null;
+}
+
 /** "Saturday 4pm", "Sun 11am": the next such day (today if that time is still ahead), IST. */
 function weekdaySlot(text: string, now: Date): Date | null {
-  const wd = /\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\b/i.exec(text);
-  if (!wd) return null;
-  const time = timeOf(text);
+  const wd = /\b(sun|mon|tue|wed|thu|fri|sat)(?:day|sday|nesday|rsday|urday|s|r|rs|ur|nes)?\b/i.exec(text);
+  if (!wd) return relativeSlot(text, now);
+  const time = visitTime(text);
   if (!time) return null;
   const target = WEEKDAYS.indexOf(wd[1]!.toLowerCase());
   const istNow = new Date(now.getTime() + IST_OFFSET_MIN * 60_000);
@@ -226,7 +246,8 @@ export function followUpDue(kind: Planned, lead: Pick<Lead, "visitSlot"> & Parti
   const demo = env.FOLLOWUP_DEMO_MINUTES;
   if (demo) {
     // Demo: the visit-day sequence fires in order, N minutes apart, whatever the slot says.
-    const step = kind === "visit_check" ? 2 : kind === "visit_feedback" ? 3 : 1;
+    // The reminder says "kal" and visit_day says "aaj", so they must not land together.
+    const step = kind === "visit_day" ? 2 : kind === "visit_check" ? 3 : kind === "visit_feedback" ? 4 : 1;
     return new Date(now.getTime() + step * demo * 60_000);
   }
   if (kind === "no_reply_call" || kind === "call_offer") return new Date(now.getTime() + env.NO_REPLY_CALL_MINUTES * 60_000);
@@ -372,6 +393,8 @@ export async function startNoReplyCall(
   lead: Lead,
   via: CallVia,
   now = new Date(),
+  /** The approved notice says "shayad message miss ho gaya": wrong for a buyer who asked for a call seconds ago. */
+  notice = true,
 ): Promise<{ outcome: CallOutcome; precall?: SendOutcome; error?: string; status?: number | null; until?: Date }> {
   // Demo: the call rings DEMO_CALL_TO (your own phone), so a demo or simulated lead can be called too.
   const demoTo = demoCallTo();
@@ -393,6 +416,7 @@ export async function startNoReplyCall(
     await prisma.event.create({
       data: { leadId: lead.id, type: "call.started", payload: { via, ...(demoTo ? { demoTo: `…${demoTo.slice(-4)}` } : {}), response: (call ?? null) as never } },
     });
+    if (!notice) return { outcome: "started" };
     const precall = (await sendBuyerTemplate(lead, "precall_notice", demoTo ?? lead.phone)).outcome;
     return { outcome: "started", precall };
   } catch (err) {
@@ -422,7 +446,13 @@ export async function offerCall(lead: Lead, via: "no_reply" | "rep_no_ack"): Pro
  * The buyer asked for a call (tap or chat): log the consent, then call. Asked at night: held until the
  * morning as a requested_call follow-up. Reported twice within minutes (the tap and Riya's save): called once.
  */
-export async function callOnRequest(lead: Lead, via: Extract<CallVia, "buyer_tap" | "chat_request">, now = new Date()): Promise<CallOutcome | "duplicate"> {
+export function callOnRequest(lead: Lead, via: Extract<CallVia, "buyer_tap" | "chat_request">, now = new Date()): Promise<CallOutcome | "duplicate"> {
+  // One at a time per lead: the tap watcher and Riya's save often report the same request within seconds,
+  // and the call takes ~5 s to start, so both could otherwise find no earlier call and ring twice.
+  return serialize(`call:${lead.id}`, () => callOnce(lead, via, now));
+}
+
+async function callOnce(lead: Lead, via: Extract<CallVia, "buyer_tap" | "chat_request">, now: Date): Promise<CallOutcome | "duplicate"> {
   const recent = await prisma.event.findFirst({
     where: {
       leadId: lead.id,
@@ -434,7 +464,7 @@ export async function callOnRequest(lead: Lead, via: Extract<CallVia, "buyer_tap
   });
   if (recent) return "duplicate";
   await recordConsent(lead.id, "call_request", via, { at: now.toISOString() });
-  const call = await startNoReplyCall(lead, via, now);
+  const call = await startNoReplyCall(lead, via, now, false);
   if (call.outcome === "deferred" && call.until) {
     await prisma.followUp.upsert({
       where: { leadId_kind: { leadId: lead.id, kind: REQUESTED_CALL } },
@@ -463,6 +493,29 @@ async function buyerReplied(lead: Lead, since: Date): Promise<boolean | null> {
     logger.warn({ leadId: lead.id, err: err instanceof Error ? err.message : String(err) }, "reply check failed");
     return null;
   }
+}
+
+/**
+ * The buyer tapped "Reschedule": the old slot's messages ("aaj 4 PM visit hai", "visit ho nahi payi") must not
+ * go out while Riya asks for a new one. Unless a new slot was already saved after the tap (taps are read late).
+ */
+export async function pauseVisit(leadId: string, tappedAt: Date): Promise<void> {
+  const moved = await prisma.event.findFirst({
+    where: { leadId, type: "followup.planned", createdAt: { gt: tappedAt }, payload: { path: ["kind"], equals: "visit_check" } },
+    select: { id: true },
+  });
+  if (moved) return;
+  await prisma.followUp.updateMany({ where: { leadId, kind: { in: [...VISIT_KINDS] }, status: "PENDING" }, data: { status: "SKIPPED", error: "rescheduling" } });
+}
+
+/** True while a "Reschedule" tap still waits for its new slot (nothing planned since). */
+export async function rescheduleOpen(leadId: string): Promise<boolean> {
+  const last = await prisma.event.findFirst({
+    where: { leadId, OR: [{ type: "visit.reschedule_requested" }, { type: "followup.planned", payload: { path: ["kind"], equals: "visit_check" } }] },
+    orderBy: { createdAt: "desc" },
+    select: { type: true },
+  });
+  return last?.type === "visit.reschedule_requested";
 }
 
 /** Plan (or re-plan) a follow-up. A new visit slot moves a reminder that has not gone out yet. */
@@ -494,7 +547,7 @@ async function plan(lead: Lead, kind: Planned, now: Date): Promise<FollowUp | nu
  */
 export async function afterQualification(before: Lead, after: Lead, now = new Date()): Promise<void> {
   if (after.stage === "OPTOUT" || after.stage === "JUNK") return;
-  const newSlot = Boolean(after.visitSlotText) && after.visitSlotText !== before.visitSlotText;
+  const newSlot = Boolean(after.visitSlotText) && (after.visitSlotText !== before.visitSlotText || after.visitSlot?.getTime() !== before.visitSlot?.getTime());
   if (newSlot) {
     await sendBuyerTemplate(after, "visit_confirmation");
     for (const kind of VISIT_KINDS) await plan(after, kind, now);
@@ -524,7 +577,10 @@ export async function openFeedbackCard(lead: Pick<Lead, "id" | "visitFeedback">)
  * "Theek thi" / "Pasand nahi aayi": Riya asks what they did not like, and the card waits for that answer
  * (so the brief carries it). This row sends it anyway after FEEDBACK_CARD_MINUTES.
  */
-export async function planFeedbackCard(leadId: string, now = new Date()): Promise<void> {
+export async function planFeedbackCard(leadId: string, now = new Date(), tappedAt = now): Promise<void> {
+  // The tap is read up to a tick late, so a quick buyer's reason may be saved already: then the card goes now.
+  const told = await prisma.event.findFirst({ where: { leadId, type: "visit.objection", createdAt: { gte: tappedAt } }, select: { id: true } });
+  if (told) return openFeedbackCard(await prisma.lead.findUniqueOrThrow({ where: { id: leadId } }));
   const dueAt = new Date(now.getTime() + (env.FOLLOWUP_DEMO_MINUTES ?? FEEDBACK_CARD_MINUTES) * 60_000);
   await prisma.followUp.upsert({
     where: { leadId_kind: { leadId, kind: FEEDBACK_CARD } },
@@ -563,115 +619,137 @@ export async function sendDueFollowUps(now = new Date()): Promise<number> {
   for (const f of due) {
     const claimed = await prisma.followUp.updateMany({ where: { id: f.id, status: "PENDING" }, data: { status: "SENDING" } });
     if (claimed.count === 0) continue;
-
-    const { lead } = f;
-    const stale =
-      lead.stage === "OPTOUT" || lead.stage === "JUNK"
-        ? "lead_closed"
-        : f.kind === "warm_nurture" && lead.tier !== "WARM"
-          ? "no_longer_warm"
-          : isVisitKind(f.kind) && !lead.visitSlotText
-            ? "no_visit"
-            : null;
-    if (stale) {
-      await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: stale } });
-      await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind: f.kind, reason: stale } } });
-      continue;
+    try {
+      if (await runFollowUp(f, now)) sent++;
+    } catch (err) {
+      // One bad row must not hold up the rest, nor sit in SENDING for ever. Not retried: part of it may have gone out.
+      const message = err instanceof Error ? err.message.slice(0, 300) : String(err);
+      logger.error({ err, followUpId: f.id, kind: f.kind }, "follow-up failed");
+      await prisma.followUp.updateMany({ where: { id: f.id, status: "SENDING" }, data: { status: "FAILED", error: message } }).catch(() => undefined);
     }
-
-    if (PROMO_KINDS.has(f.kind) && !promoAllowed(lead, now)) {
-      await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: "outside_7_day_window" } });
-      await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind: f.kind, reason: "outside_7_day_window" } } });
-      continue;
-    }
-
-    if (f.kind === "updates_optin") {
-      // Already answered: nothing to ask. Heard from the buyer since it was planned: ask later, before the new window ends.
-      if (lead.followUpOptIn != null) {
-        await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: "already_answered" } });
-        continue;
-      }
-      const askAt = lastHeard(lead) + env.OPTIN_ASK_DAYS * DAY_MS;
-      if (!env.FOLLOWUP_DEMO_MINUTES && askAt > now.getTime() + 60_000) {
-        await prisma.followUp.update({ where: { id: f.id }, data: { status: "PENDING", dueAt: new Date(askAt) } });
-        continue;
-      }
-    }
-
-    if (f.kind === "call_offer" || f.kind === "no_reply_call") {
-      // Only for a buyer who never answered. Could not check = do not send either.
-      const replied = await buyerReplied(lead, f.createdAt);
-      if (replied !== false) {
-        const reason = replied ? "buyer_replied" : "reply_check_failed";
-        await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: reason } });
-        await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind: f.kind, reason } } });
-        continue;
-      }
-      if (await heldForMorning(f.id, lead.id, f.kind, now)) continue;
-      const outcome = await offerCall(lead, "no_reply");
-      await prisma.followUp.update({ where: { id: f.id }, data: { status: sendStatus(outcome), sentAt: new Date(), error: outcome === "failed" ? "send_failed" : null } });
-      sent++;
-      continue;
-    }
-
-    if (f.kind === NO_ACK_CALL) {
-      // Held from the night before: offer a call only if no rep has called the buyer since.
-      const acked = await prisma.escalation.findFirst({ where: { leadId: lead.id, status: "ACKED", ackedAt: { gte: f.createdAt } }, select: { id: true } });
-      if (acked) {
-        await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: "rep_acked" } });
-        await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind: f.kind, reason: "rep_acked" } } });
-        continue;
-      }
-      if (await heldForMorning(f.id, lead.id, f.kind, now)) continue;
-      const outcome = await offerCall(lead, "rep_no_ack");
-      await prisma.followUp.update({ where: { id: f.id }, data: { status: sendStatus(outcome), sentAt: new Date(), error: outcome === "failed" ? "send_failed" : null } });
-      sent++;
-      continue;
-    }
-
-    if (f.kind === "visit_check") {
-      // An hour after the slot: did the buyer tap "Pahunch gaya"? No → "visit ho nahi payi, naya time chuniye".
-      if (lead.visitAttendedAt) {
-        await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: "attended" } });
-        continue;
-      }
-      await prisma.event.create({ data: { leadId: lead.id, type: "visit.no_show", payload: { slot: lead.visitSlotText } } });
-      const result = await sendBuyerTemplate(lead, "visit_missed");
-      await prisma.followUp.update({ where: { id: f.id }, data: { status: sendStatus(result.outcome), sentAt: new Date(), error: result.error ?? null } });
-      sent++;
-      continue;
-    }
-
-    if (f.kind === "visit_feedback" && !lead.visitAttendedAt) {
-      await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: "not_attended" } });
-      continue;
-    }
-
-    if (f.kind === FEEDBACK_CARD) {
-      // "Theek thi" / "Pasand nahi aayi" and Riya never saved the objection: the rep gets the card anyway.
-      await openFeedbackCard(lead);
-      await prisma.followUp.update({ where: { id: f.id }, data: { status: "SENT", sentAt: new Date() } });
-      sent++;
-      continue;
-    }
-
-    if (f.kind === REQUESTED_CALL) {
-      // The buyer asked for a call at night: call now, in the morning.
-      const call = await startNoReplyCall(lead, "buyer_tap", now);
-      if (call.outcome === "deferred" && call.until) {
-        await prisma.followUp.update({ where: { id: f.id }, data: { status: "PENDING", dueAt: call.until } });
-        continue;
-      }
-      const status = call.outcome === "started" ? "SENT" : call.outcome === "not_configured" ? "LOGGED" : call.outcome === "not_callable" ? "SKIPPED" : "FAILED";
-      await prisma.followUp.update({ where: { id: f.id }, data: { status, sentAt: new Date(), error: call.error ?? (call.outcome === "started" ? null : call.outcome) } });
-      sent++;
-      continue;
-    }
-
-    const result = await sendBuyerTemplate(lead, f.kind as TemplateKind);
-    const status = sendStatus(result.outcome);
-    await prisma.followUp.update({ where: { id: f.id }, data: { status, sentAt: new Date(), error: result.error ?? null } });
-    sent++;
   }
   return sent;
+}
+
+/**
+ * Rows a crash or restart left in SENDING: sent if the timeline shows the template went out, else back in line.
+ * Runs once when the worker starts, before its first tick (one worker per deployment).
+ */
+export async function recoverInterrupted(): Promise<number> {
+  const stuck = await prisma.followUp.findMany({ where: { status: "SENDING" }, take: 200 });
+  for (const f of stuck) {
+    const went = await prisma.event.findFirst({
+      where: { leadId: f.leadId, type: "template.sent", createdAt: { gte: f.dueAt }, payload: { path: ["kind"], equals: f.kind } },
+      select: { createdAt: true },
+    });
+    await prisma.followUp.updateMany({ where: { id: f.id, status: "SENDING" }, data: went ? { status: "SENT", sentAt: went.createdAt } : { status: "PENDING" } });
+  }
+  return stuck.length;
+}
+
+/** One claimed follow-up. True = something was sent or done, false = skipped or moved. */
+async function runFollowUp(f: FollowUp & { lead: Lead }, now: Date): Promise<boolean> {
+  const { lead } = f;
+  const stale =
+    lead.stage === "OPTOUT" || lead.stage === "JUNK"
+      ? "lead_closed"
+      : f.kind === "warm_nurture" && lead.tier !== "WARM"
+        ? "no_longer_warm"
+        : isVisitKind(f.kind) && !lead.visitSlotText
+          ? "no_visit"
+          : null;
+  if (stale) {
+    await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: stale } });
+    await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind: f.kind, reason: stale } } });
+    return false;
+  }
+
+  if (PROMO_KINDS.has(f.kind) && !promoAllowed(lead, now)) {
+    await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: "outside_7_day_window" } });
+    await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind: f.kind, reason: "outside_7_day_window" } } });
+    return false;
+  }
+
+  if (f.kind === "updates_optin") {
+    // Already answered: nothing to ask. Heard from the buyer since it was planned: ask later, before the new window ends.
+    if (lead.followUpOptIn != null) {
+      await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: "already_answered" } });
+      return false;
+    }
+    const askAt = lastHeard(lead) + env.OPTIN_ASK_DAYS * DAY_MS;
+    if (!env.FOLLOWUP_DEMO_MINUTES && askAt > now.getTime() + 60_000) {
+      await prisma.followUp.update({ where: { id: f.id }, data: { status: "PENDING", dueAt: new Date(askAt) } });
+      return false;
+    }
+  }
+
+  if (f.kind === "call_offer" || f.kind === "no_reply_call") {
+    // Only for a buyer who never answered. Could not check = do not send either.
+    const replied = await buyerReplied(lead, f.createdAt);
+    if (replied !== false) {
+      const reason = replied ? "buyer_replied" : "reply_check_failed";
+      await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: reason } });
+      await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind: f.kind, reason } } });
+      return false;
+    }
+    if (await heldForMorning(f.id, lead.id, f.kind, now)) return false;
+    const outcome = await offerCall(lead, "no_reply");
+    await prisma.followUp.update({ where: { id: f.id }, data: { status: sendStatus(outcome), sentAt: new Date(), error: outcome === "failed" ? "send_failed" : null } });
+    return true;
+  }
+
+  if (f.kind === NO_ACK_CALL) {
+    // Held from the night before: offer a call only if no rep has called the buyer since.
+    const acked = await prisma.escalation.findFirst({ where: { leadId: lead.id, status: "ACKED", ackedAt: { gte: f.createdAt } }, select: { id: true } });
+    if (acked) {
+      await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: "rep_acked" } });
+      await prisma.event.create({ data: { leadId: lead.id, type: "followup.skipped", payload: { kind: f.kind, reason: "rep_acked" } } });
+      return false;
+    }
+    if (await heldForMorning(f.id, lead.id, f.kind, now)) return false;
+    const outcome = await offerCall(lead, "rep_no_ack");
+    await prisma.followUp.update({ where: { id: f.id }, data: { status: sendStatus(outcome), sentAt: new Date(), error: outcome === "failed" ? "send_failed" : null } });
+    return true;
+  }
+
+  if (f.kind === "visit_check") {
+    // An hour after the slot: did the buyer tap "Pahunch gaya"? No → "visit ho nahi payi, naya time chuniye".
+    if (lead.visitAttendedAt) {
+      await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: "attended" } });
+      return false;
+    }
+    await prisma.event.create({ data: { leadId: lead.id, type: "visit.no_show", payload: { slot: lead.visitSlotText } } });
+    const result = await sendBuyerTemplate(lead, "visit_missed");
+    await prisma.followUp.update({ where: { id: f.id }, data: { status: sendStatus(result.outcome), sentAt: new Date(), error: result.error ?? null } });
+    return true;
+  }
+
+  if (f.kind === "visit_feedback" && !lead.visitAttendedAt) {
+    await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: "not_attended" } });
+    return false;
+  }
+
+  if (f.kind === FEEDBACK_CARD) {
+    // "Theek thi" / "Pasand nahi aayi" and Riya never saved the objection: the rep gets the card anyway.
+    await openFeedbackCard(lead);
+    await prisma.followUp.update({ where: { id: f.id }, data: { status: "SENT", sentAt: new Date() } });
+    return true;
+  }
+
+  if (f.kind === REQUESTED_CALL) {
+    // The buyer asked for a call at night: call now, in the morning.
+    const call = await startNoReplyCall(lead, "buyer_tap", now);
+    if (call.outcome === "deferred" && call.until) {
+      await prisma.followUp.update({ where: { id: f.id }, data: { status: "PENDING", dueAt: call.until } });
+      return false;
+    }
+    const status = call.outcome === "started" ? "SENT" : call.outcome === "not_configured" ? "LOGGED" : call.outcome === "not_callable" ? "SKIPPED" : "FAILED";
+    await prisma.followUp.update({ where: { id: f.id }, data: { status, sentAt: new Date(), error: call.error ?? (call.outcome === "started" ? null : call.outcome) } });
+    return true;
+  }
+
+  const result = await sendBuyerTemplate(lead, f.kind as TemplateKind);
+  const status = sendStatus(result.outcome);
+  await prisma.followUp.update({ where: { id: f.id }, data: { status, sentAt: new Date(), error: result.error ?? null } });
+  return true;
 }

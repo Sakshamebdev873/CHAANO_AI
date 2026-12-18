@@ -56,10 +56,16 @@ export async function detectBuyerTaps(now = new Date(), loadChats?: () => Promis
         select: { id: true },
       });
       if (seen) continue;
-      await prisma.event.create({ data: { leadId: lead.id, type: "buyer.tap", payload: { tap: t.tap, at } } });
+      const record = await prisma.event.create({ data: { leadId: lead.id, type: "buyer.tap", payload: { tap: t.tap, at } } });
       const fresh =
         !lead.lastInboundAt || lead.lastInboundAt < t.at ? await prisma.lead.update({ where: { id: lead.id }, data: { lastInboundAt: t.at } }) : lead;
-      await handleTap(fresh, t.tap, t.at);
+      try {
+        await handleTap(fresh, t.tap, t.at);
+      } catch (err) {
+        // Forget the tap, so the next tick tries again: a DB hiccup must not lose "Pahunch gaya".
+        await prisma.event.delete({ where: { id: record.id } }).catch(() => undefined);
+        throw err;
+      }
       handled++;
       logger.info({ leadId: lead.id, tap: t.tap, at }, "buyer tap handled");
     } catch (err) {

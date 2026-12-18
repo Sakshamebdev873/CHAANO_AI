@@ -1,3 +1,5 @@
+import { romanizeHindi } from "./hindi";
+
 /**
  * What the buyer did not like after a visit, as one category the dashboard and the market report can count.
  * Order matters: "loan nahi milega, mehenga hai" is about money first, so loan before price.
@@ -13,7 +15,7 @@ const RULES: Array<[ObjectionCategory, RegExp]> = [
 ];
 
 export function parseObjection(text: string | null | undefined): ObjectionCategory | undefined {
-  const t = (text ?? "").trim();
+  const t = romanizeHindi(text ?? "").trim();
   if (!t) return undefined;
   for (const [cat, re] of RULES) if (re.test(t)) return cat;
   return "other";

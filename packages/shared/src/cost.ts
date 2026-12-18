@@ -1,3 +1,4 @@
+import { romanizeHindi } from "./hindi";
 import { formatInr } from "./repBrief";
 
 /**
@@ -25,7 +26,7 @@ const MAINTENANCE_MONTHS = 24;
 
 /** "3 BHK", "3bhk", "3" → the band; anything else → undefined. */
 export function unitFor(bhk: string | null | undefined): UnitBand | undefined {
-  const n = /(\d)/.exec(bhk ?? "")?.[1];
+  const n = /(\d)/.exec(romanizeHindi(bhk ?? ""))?.[1];
   return PROJECT_UNITS.find((u) => u.bhk === n);
 }
 

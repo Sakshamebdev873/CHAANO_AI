@@ -200,3 +200,24 @@ describe("promoAllowed (7-day window)", () => {
     expect(mod.followUpDue("updates_optin", { visitSlot: null, createdAt: created, lastInboundAt: null }, day(1))?.getTime()).toBe(day(6).getTime());
   });
 });
+
+describe("parseVisitSlot, the way buyers say it (NOW is Monday 14 Dec, 12:00 IST)", () => {
+  it.each([
+    ["Saturday 4 baje", "2026-12-19T16:00:00"], // was 4 am
+    ["Saturday 5:30", "2026-12-19T17:30:00"],
+    ["Sat subah 11 baje", "2026-12-19T11:00:00"],
+    ["21 Dec shaam 4 baje", "2026-12-21T16:00:00"], // was 11 am
+    ["21 Dec 4 baje", "2026-12-21T16:00:00"],
+    ["kal 4 baje", "2026-12-15T16:00:00"],
+    ["aaj shaam 5 baje", "2026-12-14T17:00:00"],
+    ["tomorrow 11am", "2026-12-15T11:00:00"],
+    ["parso 12:30pm", "2026-12-16T12:30:00"],
+    ["शनिवार शाम चार बजे", "2026-12-19T16:00:00"],
+    ["Sunday 12:30pm", "2026-12-20T12:30:00"],
+  ])("%s → %s IST", (text, iso) => expect(mod.parseVisitSlot(text, NOW)?.toISOString()).toBe(ist(iso).toISOString()));
+
+  it("a word that only starts like a weekday is not one; a time today that has passed is not a slot", () => {
+    expect(mod.parseVisitSlot("month end 4pm", NOW)).toBeNull();
+    expect(mod.parseVisitSlot("aaj 10am", NOW)).toBeNull();
+  });
+});

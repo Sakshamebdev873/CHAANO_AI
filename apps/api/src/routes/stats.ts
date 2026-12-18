@@ -76,10 +76,12 @@ statsRouter.get("/api/stats/funnel", requireServer, async (req, res) => {
 
 /** Booked → attended ("Pahunch gaya") → no-show → feedback. Our own funnel data, since no market data exists. */
 async function visitFunnel(where: Prisma.LeadWhereInput) {
+  const attendedOr: Prisma.LeadWhereInput[] = [{ visitAttendedAt: { not: null } }, { events: { some: { type: "visit.attended" } } }];
   const [booked, attended, noShow, feedback] = await Promise.all([
     prisma.lead.count({ where: { ...where, visitSlotText: { not: null } } }),
-    prisma.lead.count({ where: { ...where, visitAttendedAt: { not: null } } }),
-    prisma.lead.count({ where: { ...where, events: { some: { type: "visit.no_show" } } } }),
+    // A buyer who came back for a second visit still attended the first; one who tapped late did come after all.
+    prisma.lead.count({ where: { ...where, OR: attendedOr } }),
+    prisma.lead.count({ where: { ...where, events: { some: { type: "visit.no_show" } }, NOT: { OR: attendedOr } } }),
     prisma.lead.groupBy({ by: ["visitFeedback"], where: { ...where, visitFeedback: { not: null } }, _count: { _all: true } }),
   ]);
   const fb = (k: string) => feedback.find((f) => f.visitFeedback === k)?._count._all ?? 0;

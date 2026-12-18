@@ -60,6 +60,7 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
   }
   // The model does not know today's date and gets the calendar format wrong: hand it both, ready to use.
   const dates = agentDateHints(parsed.data.visit_slot);
+  const more = { visitBooked: result.visitBooked, wasHot: result.wasHot, objection: Boolean(parsed.data.objection) };
   // "Wife se puchna padega": hand Riya the family link and the exact message to forward (once per lead).
   const family = await offerFamilyLink(result.leadId, {
     decisionMakerText: parsed.data.decision_maker,
@@ -78,7 +79,7 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
     ...(call ? { call } : {}),
     ...(result.loanCheck ? { loan_check: result.loanCheck } : {}),
     ...(result.costSheet ? { cost_sheet: result.costSheet } : {}),
-    next: nextStep(result.tier, dates, family?.message, result.openQuestion, call, result.loanCheck, result.costSheet),
+    next: nextStep(result.tier, dates, family?.message, result.openQuestion, call, result.loanCheck, result.costSheet, more),
   });
 });
 
@@ -94,6 +95,7 @@ export function nextStep(
   call?: string,
   loanCheckLine?: string,
   costSheetLine?: string,
+  more: { visitBooked?: boolean; wasHot?: boolean; objection?: boolean } = {},
 ): string {
   if (tier === "JUNK") return "junk: thank them politely and close the chat";
   const steps: string[] = [];
@@ -109,7 +111,13 @@ export function nextStep(
       'open question noted for the expert: say "Yeh main hamare expert se confirm karwa ke bataati hoon." Do NOT hand off and do NOT call notify_handoff or assign_to_human_agent for this. Then go on with the next qualification question.',
     );
   }
-  if (tier === "HOT") steps.push('hot: say "Bahut badhiya! Hamare property expert 15 minute ke andar aapko call karenge."');
+  if (more.objection) {
+    // They have just said what they did not like: a cheerful "Bahut badhiya!" here reads as not listening.
+    steps.push('visit feedback noted: say "Shukriya batane ke liye. Main yeh hamare expert ko bata rahi hoon, woh aapse is par baat karenge." Nothing else: no cheerful line, no other project, no visit slot.');
+    return steps.join(" ");
+  }
+  // Once: a HOT buyer asking about the loan later must not hear the same promise after every answer.
+  if (tier === "HOT" && !more.wasHot) steps.push('hot: say "Bahut badhiya! Hamare property expert 15 minute ke andar aapko call karenge."');
   if (familyMessage) {
     steps.push(`family decides too: send the buyer exactly this message, word for word, with the link, then wait for their reply: ${JSON.stringify(familyMessage)}`);
     return steps.join(" ");
@@ -119,6 +127,8 @@ export function nextStep(
       `visit saved for ${dates.visit_date} ${dates.visit_time} IST: say "Slot note kar liya", then ask for their email for the calendar invite.`,
       `When they give an email, CALL book_appointment_google_Calendar with date=${dates.visit_date}, time=${dates.visit_time}, name, email, phone_number = last 10 digits of their number. Say "Invite bhej diya" only if that call succeeded.`,
     );
+  } else if (more.visitBooked) {
+    steps.push("their visit is already booked: do not ask for a slot again. Answer their question (CALL the knowledge base function for any project fact).");
   } else if (tier === "HOT") {
     steps.push("ask which weekend visit slot suits them");
   } else {

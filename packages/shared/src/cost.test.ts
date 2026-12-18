@@ -29,3 +29,8 @@ describe("costSheet", () => {
     expect(trustLine("P52100000000", "Dec 2028")).toBe("RERA P52100000000 · Possession Dec 2028");
   });
 });
+
+it("reads a BHK the voice agent saved in Devanagari", () => {
+  expect(unitFor("तीन BHK")?.bhk).toBe("3");
+  expect(costSheet("दो BHK")?.bhk).toBe("2 BHK");
+});

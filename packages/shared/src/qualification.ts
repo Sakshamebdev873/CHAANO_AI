@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { parseBuyerTap } from "./buyerTap";
+import { romanizeHindi } from "./hindi";
 import { parseBudgetInr } from "./kipps";
 import {
   PAYS_RENT,
@@ -61,7 +63,8 @@ export const qualificationPayloadSchema = z
     phone: z.union([z.string(), z.number()]).transform((v) => String(v).trim()).pipe(z.string().min(6, "phone is required")),
     name: text,
     budget: text,
-    bhk: text,
+    /** "3BHK" as typed; "तीन BHK" (voice STT) → "3 BHK", so cards and the cost sheet can read it. */
+    bhk: text.transform((s) => (s && /[ऀ-ॿ]/.test(s) ? romanizeHindi(s).replace(/\bbhk\b/, "BHK") : s)),
     locality: text,
     carpet: text,
     /** "2 mahine", "0-3 months", "next year", "bas dekh raha" */
@@ -96,7 +99,8 @@ export const qualificationPayloadSchema = z
     /** The buyer asked the price or the total cost: the reply carries the Sach Sheet (all-in cost) line. */
     wants_cost_sheet: flag,
     /** After the visit: what the buyer did not like ("bahut mehenga hai"). */
-    objection: text.transform((s) => s?.slice(0, 300)),
+    /** The feedback button itself ("Pasand nahi aayi") is not a reason: Riya is about to ask for one. */
+    objection: text.transform((s) => (parseBuyerTap(s)?.startsWith("feedback_") ? undefined : s?.slice(0, 300))),
     /** broker / rent / commercial / other_city / student / job_seeker / competitor / optout */
     disqualifier: text,
     /** Questions the lead actually answered. */

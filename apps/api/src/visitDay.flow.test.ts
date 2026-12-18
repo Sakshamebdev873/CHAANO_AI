@@ -80,6 +80,7 @@ describe.skipIf(!run)("visit day (db)", { timeout: 30_000 }, () => {
   it("'Pahunch gaya' twice: the first time counts, the rep is told once, the no-show check skips", async () => {
     await save({ name: "Rohit", visit_slot: slotInDays(3, 11).text });
     const first = new Date();
+    await prisma.lead.updateMany({ data: { visitSlot: first } }); // the visit is now
     await handleTap(await lead(), "arrived", first);
     await handleTap(await lead(), "arrived", new Date(first.getTime() + 60_000));
     const l = await lead();

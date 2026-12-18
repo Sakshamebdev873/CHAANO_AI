@@ -38,3 +38,10 @@ describe("parseBuyerTap", () => {
     expect(parseBuyerTap(undefined)).toBeNull();
   });
 });
+
+describe("typed text that only looks like a tap", () => {
+  it.each(["invite aa gaya", "Email aa gaya thanks", "message aa gaya", "brochure pahunch gaya"])("%s is not an arrival", (t) => expect(parseBuyerTap(t)).toBeNull());
+  it.each(["main pahunch gaya", "aa gaya hoon", "site par aa gaye"])("%s is an arrival", (t) => expect(parseBuyerTap(t)).toBe("arrived"));
+  it.each(["kal call karo", "shaam ko call karna", "baad mein call karo", "6 baje call kijiye"])("%s is not a call right now", (t) => expect(parseBuyerTap(t)).toBeNull());
+  it("reads the reminder's 'Haan, aa raha hoon'", () => expect(parseBuyerTap("Button: Haan, aa raha hoon")).toBe("coming"));
+});

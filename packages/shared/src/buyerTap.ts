@@ -6,6 +6,7 @@
 export type BuyerTap =
   | "call_me"
   | "no_call"
+  | "coming"
   | "arrived"
   | "reschedule"
   | "feedback_good"
@@ -18,6 +19,7 @@ export type BuyerTap =
 const BUTTONS: Record<string, BuyerTap> = {
   "haan, call karo": "call_me",
   "whatsapp pe hi theek": "no_call",
+  "haan, aa raha hoon": "coming",
   "pahunch gaya": "arrived",
   "reschedule karna hai": "reschedule",
   reschedule: "reschedule",
@@ -32,6 +34,11 @@ const NEGATION = /\b(mat|nahi|nahin|don'?t|do not|never|band)\b/i;
 const CALL_ME = /\b(call|phone)\s+(?:(?:mat|nahi|nahin)\s+)?(karo|kijiye|kariye|kar do|kar dijiye|me|karna)\b|\bmujhe\s+call\b|\bcall\s+back\b/i;
 const ARRIVED = /\b(pahunch|pahuch|pohoch|pohonch)\s*(gaya|gayi|gaye|gya|gyi)\b|\breached\b|\baa\s*(gaya|gayi|gaye)\b/i;
 
+/** "kal call karo", "6 baje call kijiye": a call later, not now. Riya notes it for the expert. */
+const LATER = /\b(kal|parso|baad|later|tomorrow|subah|dopahar|shaam|sham|raat|morning|evening|\d{1,2}\s*(baje|am|pm))\b/i;
+/** "invite aa gaya", "brochure pahunch gaya": a message arrived, not the buyer. */
+const THING = /\b(e?mail|message|msg|invite|sms|otp|link|brochure|pdf|photos?|location|confirmation|call|reply|address)\b/i;
+
 /** Typed text only counts when it is short: a long message mentioning "call" is a conversation, not a request. */
 const TYPED_MAX = 60;
 
@@ -44,7 +51,7 @@ export function parseBuyerTap(content: unknown): BuyerTap | null {
   const exact = BUTTONS[label];
   if (exact) return exact;
   if (isButton || text.length > TYPED_MAX) return null;
-  if (CALL_ME.test(text)) return NEGATION.test(text) ? "no_call" : "call_me";
-  if (ARRIVED.test(text) && !NEGATION.test(text)) return "arrived";
+  if (CALL_ME.test(text)) return NEGATION.test(text) ? "no_call" : LATER.test(text) ? null : "call_me";
+  if (ARRIVED.test(text) && !NEGATION.test(text) && !THING.test(text)) return "arrived";
   return null;
 }
