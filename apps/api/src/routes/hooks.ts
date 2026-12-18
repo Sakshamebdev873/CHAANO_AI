@@ -7,7 +7,7 @@ import { prisma } from "../lib/prisma.js";
 import { requireHookSecret } from "../middleware/auth.js";
 import { ackByPhones, handOffToHuman, handoffReason } from "../services/escalationService.js";
 import { offerFamilyLink } from "../services/familyService.js";
-import { agentDateHints, callHeldUntil, callOnRequest } from "../services/followUpService.js";
+import { agentDateHints, callHeldUntil, callOnRequest, istParts } from "../services/followUpService.js";
 import { recentHandoff } from "../services/handoffWatch.js";
 import { refreshKippsContact } from "../services/kippsSync.js";
 import { findOrCreateLead, saveQualification } from "../services/qualificationService.js";
@@ -59,8 +59,10 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
     );
   }
   // The model does not know today's date and gets the calendar format wrong: hand it both, ready to use.
-  const dates = agentDateHints(parsed.data.visit_slot);
-  const more = { visitBooked: result.visitBooked, wasHot: result.wasHot, objection: Boolean(parsed.data.objection) };
+  // The saved slot, not the words in this payload: "Saturday 4pm" sent again after the visit would read as next week.
+  const { date: oldDate, time: oldTime } = result.movedFrom ? istParts(result.movedFrom) : { date: undefined, time: undefined };
+  const dates = { ...agentDateHints(result.visitAt && result.visitAt > new Date() ? result.visitAt.toISOString() : result.newBooking ? parsed.data.visit_slot : null), ...(oldDate ? { old_visit_date: oldDate, old_visit_time: oldTime } : {}) };
+  const more = { visitBooked: result.visitBooked, sameSlot: !result.newBooking, wasHot: result.wasHot, objection: Boolean(parsed.data.objection), laterCall: /^call\b/i.test(parsed.data.open_question ?? "") };
   // "Wife se puchna padega": hand Riya the family link and the exact message to forward (once per lead).
   const family = await offerFamilyLink(result.leadId, {
     decisionMakerText: parsed.data.decision_maker,
@@ -89,24 +91,27 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
  */
 export function nextStep(
   tier: string,
-  dates: { visit_date?: string; visit_time?: string },
+  dates: { visit_date?: string; visit_time?: string; old_visit_date?: string; old_visit_time?: string },
   familyMessage?: string,
   openQuestion?: "noted" | "already_noted",
   call?: string,
   loanCheckLine?: string,
   costSheetLine?: string,
-  more: { visitBooked?: boolean; wasHot?: boolean; objection?: boolean } = {},
+  more: { visitBooked?: boolean; wasHot?: boolean; objection?: boolean; laterCall?: boolean; sameSlot?: boolean } = {},
 ): string {
   if (tier === "JUNK") return "junk: thank them politely and close the chat";
   const steps: string[] = [];
   if (costSheetLine) steps.push(`Send the buyer this cost sheet word for word: ${JSON.stringify(costSheetLine)}`);
   else steps.push("If the buyer asks the price or total cost, set wants_cost_sheet=true (with bhk) in save_qualification.");
   if (loanCheckLine) steps.push(`Tell the buyer the loan_check text word for word: ${JSON.stringify(loanCheckLine)}`);
+  else steps.push("Loan amount, income, EMI or savings mentioned: call save_qualification with them every time. Never estimate a loan yourself.");
   if (call === "calling now") steps.push('call requested: say "Ji, hamari AI assistant abhi aapko call karegi."');
   else if (call) steps.push('call requested at night: say "Ji, hamari AI assistant kal subah 9 baje ke baad aapko call karegi."');
-  else steps.push("If the buyer asks for a call, set call_request=true in save_qualification.");
+  else steps.push("If the buyer asks for a call now, set call_request=true in save_qualification. For a call at a later time, send open_question instead.");
   // A question the knowledge base can't answer is noted for the expert, not handed off: the chat goes on.
-  if (openQuestion) {
+  if (openQuestion && more.laterCall) {
+    steps.push('call time noted for the expert: say "Theek hai, hamare expert ko aapka time bata diya hai." Nothing more about it, and no handoff.');
+  } else if (openQuestion) {
     steps.push(
       'open question noted for the expert: say "Yeh main hamare expert se confirm karwa ke bataati hoon." Do NOT hand off and do NOT call notify_handoff or assign_to_human_agent for this. Then go on with the next qualification question.',
     );
@@ -122,12 +127,18 @@ export function nextStep(
     steps.push(`family decides too: send the buyer exactly this message, word for word, with the link, then wait for their reply: ${JSON.stringify(familyMessage)}`);
     return steps.join(" ");
   }
-  if (dates.visit_date && dates.visit_time) {
+  if (dates.visit_date && dates.visit_time && !more.sameSlot) {
+    if (dates.old_visit_date) {
+      steps.push(
+        `visit moved from ${dates.old_visit_date} ${dates.old_visit_time}: if the buyer gave an email earlier in this chat, do not ask again. CALL reschedule_appointment_google_Calendar with original_date=${dates.old_visit_date}, original_time=${dates.old_visit_time}, new_date=${dates.visit_date}, new_time=${dates.visit_time} and that email. Only if it fails, use book_appointment_google_Calendar.`,
+      );
+    }
     steps.push(
-      `visit saved for ${dates.visit_date} ${dates.visit_time} IST: say "Slot note kar liya", then ask for their email for the calendar invite.`,
+      `visit saved for ${dates.visit_date} ${dates.visit_time} IST: say "Slot note kar liya", then ask for their email for the calendar invite (only if they have not given one).`,
       `When they give an email, CALL book_appointment_google_Calendar with date=${dates.visit_date}, time=${dates.visit_time}, name, email, phone_number = last 10 digits of their number. Say "Invite bhej diya" only if that call succeeded.`,
     );
   } else if (more.visitBooked) {
+    if (dates.visit_date) steps.push(`visit is at ${dates.visit_date} ${dates.visit_time} IST. If this message has their email, CALL book_appointment_google_Calendar with that date and time now; say "Invite bhej diya" only after it succeeds.`);
     steps.push("their visit is already booked: do not ask for a slot again. Answer their question (CALL the knowledge base function for any project fact).");
   } else if (tier === "HOT") {
     steps.push("ask which weekend visit slot suits them");

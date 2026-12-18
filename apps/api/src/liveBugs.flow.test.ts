@@ -159,6 +159,25 @@ describe.skipIf(!run)("live test 18 Dec (db)", { timeout: 30_000 }, () => {
     expect(await prisma.escalation.count()).toBe(3);
   });
 
+  it("a moved visit tells Riya the old time, so the calendar invite moves instead of doubling", async () => {
+    const first = await save({ visit_slot: "Sunday 4pm" });
+    expect(first.next).not.toContain("reschedule_appointment");
+    const moved = (await save({ visit_slot: "Sunday 5:30 baje" })) as Record<string, string>;
+    expect(moved).toMatchObject({ old_visit_time: "16:00", visit_time: "17:30" });
+    expect(moved.next).toContain("original_time=16:00");
+    // The same slot sent again with another answer: no second "Slot note kar liya" or email question.
+    const same = (await save({ visit_slot: "Sunday 5:30 baje", loan_status: "pre-approved" })) as Record<string, string>;
+    expect(same).toMatchObject({ visit_time: "17:30" });
+    expect(same.next).not.toContain("Slot note kar liya");
+  });
+
+  it("a call asked for a later time: no call now, one clear line back", async () => {
+    const r = await save({ open_question: "call chahiye: kal shaam 6 baje" });
+    expect(r.next).toContain("aapka time bata diya hai");
+    expect(r.next).not.toContain("confirm karwa");
+    expect(await count("consent.call_request")).toBe(0);
+  });
+
   it("the tap and Riya's save at the same moment make one call", async () => {
     await save({ name: "Rohit" });
     const l = await lead();

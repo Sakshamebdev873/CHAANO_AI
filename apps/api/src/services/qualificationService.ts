@@ -42,6 +42,12 @@ export interface SaveResult {
   kippsTier: Tier | null;
   /** A site visit is booked (in this save or an earlier one). */
   visitBooked: boolean;
+  /** The booked time, when we could read it. */
+  visitAt?: Date;
+  /** This save booked or moved the visit (not the same slot sent again). */
+  newBooking: boolean;
+  /** Where a moved visit was before: the calendar invite for that time has to move too. */
+  movedFrom?: Date;
   /** Already HOT before this save: the "expert 15 minute mein call karenge" promise was made then. */
   wasHot: boolean;
   /** Sach Sheet line for Riya (all-in cost with RERA), when the buyer asked the price and the BHK is known. */
@@ -303,7 +309,7 @@ async function scoreAndPersist(
   const said = loan && (q.monthly_income || q.existing_emi || q.savings) ? { loanCheck: loanCheckText(loan.check) } : {};
   const sheet = q.wants_cost_sheet ? costSheet(q.bhk ?? lead.bhk) : null;
   if (sheet) Object.assign(said, { costSheet: costSheetText(sheet, env.PROJECT_RERA, env.PROJECT_POSSESSION) });
-  return { result: { leadId: lead.id, created, ...shown, stage, kippsTier: theirs, visitBooked: Boolean(visitText), wasHot: lead.tier === "HOT", ...noted, ...said }, persisted };
+  return { result: { leadId: lead.id, created, ...shown, stage, kippsTier: theirs, visitBooked: Boolean(visitText), visitAt: (booking ? booking.at : lead.visitSlot) ?? undefined, newBooking: Boolean(booking), movedFrom: (booking?.at && lead.visitSlot && lead.visitSlot > new Date() && lead.visitSlot.getTime() !== booking.at.getTime() && lead.visitSlot) || undefined, wasHot: lead.tier === "HOT", ...noted, ...said }, persisted };
 }
 
 /**

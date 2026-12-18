@@ -81,7 +81,7 @@ const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /** A UTC instant as IST wall-clock parts. */
-function istParts(at: Date) {
+export function istParts(at: Date) {
   const d = new Date(at.getTime() + IST_OFFSET_MIN * 60_000);
   const p = (n: number) => String(n).padStart(2, "0");
   return { date: `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`, time: `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`, day: DAYS[d.getUTCDay()]! };
