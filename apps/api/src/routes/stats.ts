@@ -35,7 +35,8 @@ statsRouter.get("/api/stats/funnel", requireServer, async (req, res) => {
     prisma.escalation.groupBy({ by: ["status"], where: { lead: where }, _count: { _all: true } }),
     prisma.escalation.findMany({ where: { lead: where, status: "ACKED", ackedAt: { not: null } }, select: { createdAt: true, ackedAt: true }, take: 500 }),
     visitFunnel(where),
-    prisma.lead.findMany({ where: { ...where, firstContactAt: { not: null } }, select: { createdAt: true, firstContactAt: true }, take: 2000 }),
+    // Not buyers who wrote to us first: they were "answered" the moment we knew them, which made the median 0 s.
+    prisma.lead.findMany({ where: { ...where, firstContactAt: { not: null }, NOT: { events: { some: { type: "lead.created", payload: { path: ["via"], equals: "save_qualification" } } } } }, select: { createdAt: true, firstContactAt: true }, take: 2000 }),
   ]);
 
   const tierCount = (t: string | null) => tiers.find((x) => x.tier === t)?._count._all ?? 0;

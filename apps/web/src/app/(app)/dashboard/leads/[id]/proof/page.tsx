@@ -62,7 +62,7 @@ async function ProofView({ params }: { params: PageProps<"/dashboard/leads/[id]/
         <Link href={`/dashboard/leads/${encodeURIComponent(id)}`}>← Back to lead</Link>
         <PrintButton />
       </div>
-      <div className="dash-c-b grid gap-6">
+      <div className="dash-c-b grid grid-cols-[minmax(0,1fr)] gap-6">
         <header>
           <p className="dash-label">CP Shield</p>
           <h1 id="proof-t" className="dash-h1">
@@ -84,16 +84,18 @@ async function ProofView({ params }: { params: PageProps<"/dashboard/leads/[id]/
           <h2 id="enq-t" className="dash-h2 mb-2">
             Enquiries
           </h2>
-          <table className="dash-tb">
-            <tbody>
-              {pack.enquiries.map((e, i) => (
-                <tr key={`${e.at}-${i}`}>
-                  <td className="nw w-[190px] font-mono text-[12px]">{t(e.at)}</td>
-                  <td>{e.source}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="dash-scroll">
+            <table className="dash-tb">
+              <tbody>
+                {pack.enquiries.map((e, i) => (
+                  <tr key={`${e.at}-${i}`}>
+                    <td className="nw w-[190px] font-mono text-[12px]">{t(e.at)}</td>
+                    <td>{e.source}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
 
         <section aria-labelledby="con-t">
@@ -103,17 +105,19 @@ async function ProofView({ params }: { params: PageProps<"/dashboard/leads/[id]/
           {pack.consents.length === 0 ? (
             <p className="text-faint">No consent recorded.</p>
           ) : (
-            <table className="dash-tb">
-              <tbody>
-                {pack.consents.map((c, i) => (
-                  <tr key={`${c.at}-${i}`}>
-                    <td className="nw w-[190px] font-mono text-[12px]">{t(c.at)}</td>
-                    <td>{CONSENT_TEXT[c.kind] ?? c.kind}</td>
-                    <td className="soft">{c.source.replace(/_/g, " ")}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="dash-scroll">
+              <table className="dash-tb">
+                <tbody>
+                  {pack.consents.map((c, i) => (
+                    <tr key={`${c.at}-${i}`}>
+                      <td className="nw w-[190px] font-mono text-[12px]">{t(c.at)}</td>
+                      <td>{CONSENT_TEXT[c.kind] ?? c.kind}</td>
+                      <td className="soft">{c.source.replace(/_/g, " ")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </section>
 
@@ -121,16 +125,18 @@ async function ProofView({ params }: { params: PageProps<"/dashboard/leads/[id]/
           <h2 id="tl-t" className="dash-h2 mb-2">
             Timeline
           </h2>
-          <table className="dash-tb">
-            <tbody>
-              {pack.timeline.map((e, i) => (
-                <tr key={`${e.at}-${i}`}>
-                  <td className="nw w-[190px] font-mono text-[12px]">{t(e.at)}</td>
-                  <td>{EVENT_TEXT[e.type] ?? e.type}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="dash-scroll">
+            <table className="dash-tb">
+              <tbody>
+                {pack.timeline.map((e, i) => (
+                  <tr key={`${e.at}-${i}`}>
+                    <td className="nw w-[190px] font-mono text-[12px]">{t(e.at)}</td>
+                    <td>{EVENT_TEXT[e.type] ?? e.type}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
 
         <footer className="border-t border-line pt-3 text-[12px] text-faint">

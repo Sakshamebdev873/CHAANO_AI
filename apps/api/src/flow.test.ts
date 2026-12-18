@@ -41,6 +41,7 @@ async function save(body: Record<string, unknown>) {
 
 describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
   beforeEach(async () => {
+    await prisma.workspaceSetting.deleteMany(); // a backup time saved in the UI would change the 15 min below
     await prisma.escalation.deleteMany();
     await prisma.qualification.deleteMany();
     await prisma.event.deleteMany();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatInr, repBrief } from "./repBrief";
+import { bhkLabel, formatInr, repBrief } from "./repBrief";
 
 describe("formatInr", () => {
   it("reads like a rep says it", () => {
@@ -43,3 +43,5 @@ describe("repBrief", () => {
     expect(out).not.toMatch(/[\n\t]/);
   });
 });
+
+it.each([["3", "3 BHK"], ["3BHK", "3 BHK"], ["2 bhk", "2 BHK"]])("bhkLabel %s → %s", (a, b) => expect(bhkLabel(a)).toBe(b));

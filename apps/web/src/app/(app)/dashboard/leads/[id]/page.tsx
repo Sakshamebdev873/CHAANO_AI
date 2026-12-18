@@ -1,3 +1,4 @@
+import { bhkLabel } from "@chhaano/shared";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -58,7 +59,7 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
   // Only rows that have a value: an empty field is left out, not shown as "–".
   const details = (
     [
-      ["Wants", [lead.bhk && `${lead.bhk} BHK`, lead.location].filter(Boolean).join(" · ") || null],
+      ["Wants", [lead.bhk && bhkLabel(lead.bhk), lead.location].filter(Boolean).join(" · ") || null],
       ["Budget", lead.budget],
       ["Project", lead.project],
       ["Buying in", lead.timelineMonths != null ? (lead.timelineMonths <= 1 ? "This month" : `${lead.timelineMonths} months`) : null],
@@ -133,7 +134,7 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
         </div>
       </aside>
 
-      <div className="grid gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
         {why ? (
           <section className="dash-c dash-in" aria-labelledby="why-t">
             <div className="dash-c-h">
@@ -155,16 +156,18 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
               </h2>
               <span className="dash-note">Not in the knowledge base: answer these on the call</span>
             </div>
-            <table className="dash-tb">
-              <tbody>
-                {questions.map((q) => (
-                  <tr key={q.id}>
-                    <td>{q.question}</td>
-                    <td className="nw r w-[170px] font-mono text-[12px] text-faint">{when.format(new Date(q.at))}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="dash-scroll">
+              <table className="dash-tb">
+                <tbody>
+                  {questions.map((q) => (
+                    <tr key={q.id}>
+                      <td>{q.question}</td>
+                      <td className="nw r w-[170px] font-mono text-[12px] text-faint">{when.format(new Date(q.at))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
         ) : null}
 
@@ -176,17 +179,19 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
               </h2>
               <span className="dash-note">Every opt-in, opt-out and call request, with its source</span>
             </div>
-            <table className="dash-tb">
-              <tbody>
-                {lead.consents.map((c) => (
-                  <tr key={c.id}>
-                    <td className="nw w-[170px] font-mono text-[12px] text-faint">{when.format(new Date(c.at))}</td>
-                    <td>{CONSENT_TEXT[c.kind] ?? c.kind}</td>
-                    <td className="soft">{c.source.replace(/_/g, " ")}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="dash-scroll">
+              <table className="dash-tb">
+                <tbody>
+                  {lead.consents.map((c) => (
+                    <tr key={c.id}>
+                      <td className="nw w-[170px] font-mono text-[12px] text-faint">{when.format(new Date(c.at))}</td>
+                      <td>{CONSENT_TEXT[c.kind] ?? c.kind}</td>
+                      <td className="soft">{c.source.replace(/_/g, " ")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
         ) : null}
 
@@ -257,22 +262,24 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
           {lead.events.length === 0 ? (
             <p className="dash-empty">Nothing logged yet.</p>
           ) : (
-            <table className="dash-tb">
-              <tbody>
-                {[...lead.events].reverse().map((e) => {
-                  const detail = eventDetail(e);
-                  return (
-                    <tr key={e.id}>
-                      <td className="nw w-[170px] font-mono text-[12px] text-faint">{when.format(new Date(e.createdAt))}</td>
-                      <td>
-                        {EVENT_TEXT[e.type] ?? e.type}
-                        {detail ? <span className="soft"> · {detail}</span> : null}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <div className="dash-scroll">
+              <table className="dash-tb">
+                <tbody>
+                  {[...lead.events].reverse().map((e) => {
+                    const detail = eventDetail(e);
+                    return (
+                      <tr key={e.id}>
+                        <td className="nw w-[170px] font-mono text-[12px] text-faint">{when.format(new Date(e.createdAt))}</td>
+                        <td>
+                          {EVENT_TEXT[e.type] ?? e.type}
+                          {detail ? <span className="soft"> · {detail}</span> : null}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </section>
       </div>

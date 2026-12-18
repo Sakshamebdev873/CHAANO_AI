@@ -1,5 +1,6 @@
 "use client";
 
+import { bhkLabel } from "@chhaano/shared";
 import Link from "next/link";
 import type { FunnelStats, LeadRow } from "@/lib/api";
 import { ago, nf, usePoll } from "@/lib/use-poll";
@@ -66,7 +67,7 @@ function Column({ col, count }: { col: (typeof COLUMNS)[number]; count: number |
                 {l.leadScore != null ? <span className="font-mono">{l.leadScore}</span> : null}
               </span>
               <span className={`mt-0.5 block truncate ${col.tone === "hot" ? "text-black/60" : "text-soft"}`}>
-                {col.tone === "junk" ? whyText(l) : [l.bhk && `${l.bhk} BHK`, l.budget, l.visitSlotText].filter(Boolean).join(" · ") || (l.sources[0] ?? "")}
+                {col.tone === "junk" ? whyText(l) : [l.bhk && bhkLabel(l.bhk), l.budget, l.visitSlotText].filter(Boolean).join(" · ") || (l.sources[0] ?? "")}
               </span>
               <span className={`mt-0.5 block ${col.tone === "hot" ? "text-black/55" : "text-faint"}`}>{ago(l.createdAt)}</span>
             </Link>

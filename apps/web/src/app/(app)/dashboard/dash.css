@@ -419,10 +419,10 @@ body:has(.dash) > header {
   color: var(--color-soft);
 }
 
-/* KPI strip: one panel, cells split by hairlines */
+/* KPI strip: one panel of six, split by hairlines. 6 across, or 3 + 3 where the labels would wrap; never 5 + 1. */
 .dash-kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
 }
 .dash-kpi {
   padding: 14px 16px;
@@ -430,6 +430,17 @@ body:has(.dash) > header {
 }
 .dash-kpi:first-child {
   border-left: 0;
+}
+@media (max-width: 1439px) {
+  .dash-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .dash-kpi:nth-child(3n + 1) {
+    border-left: 0;
+  }
+  .dash-kpi:nth-child(n + 4) {
+    border-top: 1px solid var(--color-line);
+  }
 }
 .dash-kpi b {
   display: block;
@@ -806,11 +817,14 @@ body:has(.dash) > header {
     padding: 18px 16px 48px;
     gap: 14px;
   }
+  .dash-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .dash-kpi {
     border-left: 0;
     border-top: 1px solid var(--color-line);
   }
-  .dash-kpi:first-child {
+  .dash-kpi:nth-child(-n + 2) {
     border-top: 0;
   }
 }

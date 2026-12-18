@@ -46,7 +46,7 @@ export function OverviewBoard() {
   const median = s?.escalations.medianAckMinutes;
 
   const kpis: [string, string, string][] = [
-    ["Enquiries in", s ? nf.format(enquiries) : "–", s ? `${nf.format(s.duplicatesMerged)} repeats merged` : ""],
+    ["Enquiries in", s ? nf.format(enquiries) : "–", s ? `${nf.format(s.duplicatesMerged)} ${s.duplicatesMerged === 1 ? "repeat" : "repeats"} merged` : ""],
     ["Hot, sent to reps", s ? nf.format(s.tiers.HOT) : "–", s ? `${pct(s.tiers.HOT, enquiries)} of enquiries` : ""],
     ["Junk removed", s ? nf.format(s.tiers.JUNK) : "–", s ? "before any call" : ""],
     ["Site visits booked", s ? nf.format(s.visits?.booked ?? s.visitsBooked) : "–", s ? `${nf.format(s.optedOut)} opted out` : ""],

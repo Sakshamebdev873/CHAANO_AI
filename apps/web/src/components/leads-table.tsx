@@ -1,5 +1,6 @@
 "use client";
 
+import { bhkLabel } from "@chhaano/shared";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -138,7 +139,7 @@ export function LeadsTable() {
                     {lead.isSimulated ? <span className="ml-1.5 font-mono text-[11px] text-faint">SIM</span> : null}
                     <span className="sub">{formatPhone(lead.phone)}</span>
                   </td>
-                  <td className="nw">{[lead.bhk && `${lead.bhk} BHK`, lead.location].filter(Boolean).join(" · ")}</td>
+                  <td className="nw">{[lead.bhk && bhkLabel(lead.bhk), lead.location].filter(Boolean).join(" · ")}</td>
                   <td className="nw">{lead.budget ?? ""}</td>
                   <td className="nw">
                     {lead.sources[0] ?? ""}

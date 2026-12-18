@@ -31,6 +31,11 @@ const clean = (s: string, max: number) => {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
 
+/** "3", "3BHK" and "3 BHK" are all saved by the agents: always shown as "3 BHK". */
+export function bhkLabel(bhk: string): string {
+  return /bhk/i.test(bhk) ? bhk.replace(/\s*bhk/i, " BHK").trim() : `${bhk.trim()} BHK`;
+}
+
 /**
  * The 30-second brief on the rep's card: what the buyer told Riya, so the rep does not call blind. Built from
  * the saved fields only (no LLM), in a fixed order, each part only when known, joined with " · ".
@@ -41,7 +46,7 @@ export function repBrief(lead: BriefLead, openQuestion?: string): string {
     const inr = parseBudgetInr(lead.budget);
     parts.push(`Budget ${inr ? formatInr(inr) : clean(lead.budget, 30)}`);
   }
-  if (lead.bhk) parts.push(/bhk/i.test(lead.bhk) ? clean(lead.bhk.replace(/\s*bhk/i, " BHK"), 20) : `${clean(lead.bhk, 10)} BHK`);
+  if (lead.bhk) parts.push(clean(bhkLabel(lead.bhk), 20));
   if (lead.location) parts.push(clean(lead.location, 40));
   if (lead.timelineMonths != null) parts.push(lead.timelineMonths === 0 ? "buying now" : `buying in ${lead.timelineMonths} month${lead.timelineMonths === 1 ? "" : "s"}`);
   if (lead.decisionMaker) parts.push(`decides: ${clean(lead.decisionMaker, 40)}`);

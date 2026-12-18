@@ -38,6 +38,10 @@ describe.skipIf(!run)("visit funnel (db)", { timeout: 30_000 }, () => {
     await prisma.event.create({ data: { leadId: noShow.id, type: "visit.no_show", payload: {} } });
     await prisma.lead.create({ data: { phone: "+919812345003", createdAt: c, firstContactAt: at(90), visitSlotText: "Mon 6pm" } });
 
+    // Wrote to us first: no first reply of ours to time.
+    const inbound = await prisma.lead.create({ data: { phone: "+919812345004", createdAt: c, firstContactAt: c } });
+    await prisma.event.create({ data: { leadId: inbound.id, type: "lead.created", payload: { via: "save_qualification" } } });
+
     const res = await request(createApp()).get("/api/stats/funnel").set({ "X-Server-Secret": "test-server-secret" });
     expect(res.status).toBe(200);
     expect(res.body.visits).toEqual({ booked: 3, attended: 1, noShow: 1, feedback: { good: 1, ok: 0, bad: 0 } });

@@ -1,3 +1,4 @@
+import { bhkLabel } from "@chhaano/shared";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
@@ -79,7 +80,7 @@ async function AckCard({ params }: { params: PageProps<"/ack/[token]">["params"]
 
   const name = view.lead.firstName ?? "Buyer";
   const all: [string, string | null][] = [
-    ["Wants", [view.lead.bhk && `${view.lead.bhk} BHK`, view.lead.location].filter(Boolean).join(" · ") || null],
+    ["Wants", [view.lead.bhk && bhkLabel(view.lead.bhk), view.lead.location].filter(Boolean).join(" · ") || null],
     ["Budget", view.lead.budget],
     ["Buying", buyingText(view.lead.timelineMonths)],
     ["Site visit", view.lead.visitSlotText],
