@@ -7,6 +7,7 @@ import { prisma } from "../lib/prisma.js";
 import { requireHookSecret } from "../middleware/auth.js";
 import { ackByPhones, handOffToHuman, handoffReason } from "../services/escalationService.js";
 import { offerFamilyLink } from "../services/familyService.js";
+import { latestBuyerEmail } from "../services/buyerTapWatch.js";
 import { agentDateHints, callHeldUntil, callOnRequest, istParts } from "../services/followUpService.js";
 import { recentHandoff } from "../services/handoffWatch.js";
 import { refreshKippsContact } from "../services/kippsSync.js";
@@ -62,7 +63,7 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
   // The saved slot, not the words in this payload: "Saturday 4pm" sent again after the visit would read as next week.
   const { date: oldDate, time: oldTime } = result.movedFrom ? istParts(result.movedFrom) : { date: undefined, time: undefined };
   const dates = { ...agentDateHints(result.visitAt && result.visitAt > new Date() ? result.visitAt.toISOString() : result.newBooking ? parsed.data.visit_slot : null), ...(oldDate ? { old_visit_date: oldDate, old_visit_time: oldTime } : {}) };
-  const more = { visitBooked: result.visitBooked, sameSlot: !result.newBooking, wasHot: result.wasHot, objection: Boolean(parsed.data.objection), laterCall: /^call\b/i.test(parsed.data.open_question ?? "") };
+  const more = { visitBooked: result.visitBooked, sameSlot: !result.newBooking, wasHot: result.wasHot, objection: Boolean(parsed.data.objection), laterCall: /^call\b/i.test(parsed.data.open_question ?? ""), email: result.newBooking ? await latestBuyerEmail(result.leadId).catch(() => undefined) : undefined };
   // "Wife se puchna padega": hand Riya the family link and the exact message to forward (once per lead).
   const family = await offerFamilyLink(result.leadId, {
     decisionMakerText: parsed.data.decision_maker,
@@ -97,7 +98,7 @@ export function nextStep(
   call?: string,
   loanCheckLine?: string,
   costSheetLine?: string,
-  more: { visitBooked?: boolean; wasHot?: boolean; objection?: boolean; laterCall?: boolean; sameSlot?: boolean } = {},
+  more: { visitBooked?: boolean; wasHot?: boolean; objection?: boolean; laterCall?: boolean; sameSlot?: boolean; email?: string } = {},
 ): string {
   if (tier === "JUNK") return "junk: thank them politely and close the chat";
   const steps: string[] = [];
@@ -128,13 +129,14 @@ export function nextStep(
     return steps.join(" ");
   }
   if (dates.visit_date && dates.visit_time && !more.sameSlot) {
-    if (dates.old_visit_date) {
+    if (dates.old_visit_date && more.email) {
       steps.push(
-        `visit moved from ${dates.old_visit_date} ${dates.old_visit_time}: if the buyer gave an email earlier in this chat, do not ask again. CALL reschedule_appointment_google_Calendar with original_date=${dates.old_visit_date}, original_time=${dates.old_visit_time}, new_date=${dates.visit_date}, new_time=${dates.visit_time} and that email. Only if it fails, use book_appointment_google_Calendar.`,
+        `visit moved: say "Slot note kar liya". Their email is ${more.email} (no other address), do not ask again. CALL reschedule_appointment_google_Calendar with original_date=${dates.old_visit_date}, original_time=${dates.old_visit_time}, new_date=${dates.visit_date}, new_time=${dates.visit_time}, email=${more.email}. Do NOT call book_appointment_google_Calendar unless the reschedule fails. Say "Invite bhej diya" only after one of them succeeds.`,
       );
+      return steps.join(" ");
     }
     steps.push(
-      `visit saved for ${dates.visit_date} ${dates.visit_time} IST: say "Slot note kar liya", then ask for their email for the calendar invite (only if they have not given one).`,
+      `visit saved for ${dates.visit_date} ${dates.visit_time} IST: say "Slot note kar liya", ${more.email ? `their email is ${more.email}, do not ask again: book the calendar invite now.` : "then ask for their email for the calendar invite. Do not use an email from an older chat."}`,
       `When they give an email, CALL book_appointment_google_Calendar with date=${dates.visit_date}, time=${dates.visit_time}, name, email, phone_number = last 10 digits of their number. Say "Invite bhej diya" only if that call succeeded.`,
     );
   } else if (more.visitBooked) {

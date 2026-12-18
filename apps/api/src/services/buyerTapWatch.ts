@@ -30,6 +30,32 @@ export function buyerTapsInChats(chats: readonly KippsChat[], now: Date, maxAgeM
   return out.sort((a, b) => a.at.getTime() - b.at.getTime());
 }
 
+const EMAIL = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/i;
+
+/**
+ * The email a buyer typed for the calendar invite, kept as a `buyer.email` event. Riya otherwise remembers it
+ * herself, and on 18 Dec she used one from an old chat: the invite went to the wrong person and the old one stayed.
+ */
+async function noteBuyerEmails(chats: readonly KippsChat[], now: Date): Promise<void> {
+  for (const chat of chats) {
+    const phone = normalizePhone(chat.phone);
+    const last = chat.messages
+      .filter((m) => m.role === "user" && now.getTime() - m.at.getTime() <= BUYER_TAP_MAX_AGE_MS && EMAIL.test(String(m.content ?? "")))
+      .reduce<{ at: Date; content: unknown } | null>((a, m) => (!a || m.at > a.at ? m : a), null);
+    if (!phone.ok || !last) continue;
+    const email = EMAIL.exec(String(last.content))![0].toLowerCase();
+    const lead = await prisma.lead.findUnique({ where: { phone: phone.e164 }, select: { id: true, isSimulated: true } });
+    if (!lead || lead.isSimulated || (await latestBuyerEmail(lead.id)) === email) continue;
+    await prisma.event.create({ data: { leadId: lead.id, type: "buyer.email", payload: { email, at: last.at.toISOString() } } });
+  }
+}
+
+/** The email the buyer gave last, if any. */
+export async function latestBuyerEmail(leadId: string): Promise<string | undefined> {
+  const e = await prisma.event.findFirst({ where: { leadId, type: "buyer.email" }, orderBy: { createdAt: "desc" }, select: { payload: true } });
+  return (e?.payload as { email?: string } | null)?.email;
+}
+
 /**
  * Worker tick: read the buyers' taps (call offer, visit day, feedback, opt-in) from the same recent chats the
  * other watchers read, and act on each once. A tap is identified by its kind and its time: the `buyer.tap`
@@ -41,7 +67,9 @@ export async function detectBuyerTaps(now = new Date(), loadChats?: () => Promis
     if (!kipps.isConfigured() || !env.KIPPS_WHATSAPP_AGENT_ID) return 0;
     loadChats = () => kipps.recentChats();
   }
-  const taps = buyerTapsInChats(await loadChats(), now);
+  const chats = await loadChats();
+  await noteBuyerEmails(chats, now).catch((err: unknown) => logger.warn({ err }, "reading buyer emails failed"));
+  const taps = buyerTapsInChats(chats, now);
   if (taps.length === 0) return 0;
   const reps = new Set((await prisma.rep.findMany({ select: { phone: true } })).map((r) => r.phone));
   let handled = 0;

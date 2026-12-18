@@ -91,6 +91,7 @@ export const EVENT_TEXT: Record<string, string> = {
   "family.visit_booked": "Family picked a visit slot",
   "family.joined": "Family will join the visit",
   "buyer.tap": "Buyer tapped a button",
+  "buyer.email": "Buyer gave an email for the calendar invite",
   "tap.logged": "Buyer tap noted",
   "call.offered": "Asked the buyer if they want a call",
   "call.declined": "Buyer said WhatsApp is fine, no call",

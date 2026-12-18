@@ -162,9 +162,12 @@ describe.skipIf(!run)("live test 18 Dec (db)", { timeout: 30_000 }, () => {
   it("a moved visit tells Riya the old time, so the calendar invite moves instead of doubling", async () => {
     const first = await save({ visit_slot: "Sunday 4pm" });
     expect(first.next).not.toContain("reschedule_appointment");
+    const said = new Date();
+    await detectBuyerTaps(said, async () => [{ phone: PHONE, manual: false, messages: [{ role: "user", content: "Rohit@Example.com hai", at: said }] }]);
     const moved = (await save({ visit_slot: "Sunday 5:30 baje" })) as Record<string, string>;
     expect(moved).toMatchObject({ old_visit_time: "16:00", visit_time: "17:30" });
     expect(moved.next).toContain("original_time=16:00");
+    expect(moved.next).toContain("email=rohit@example.com");
     // The same slot sent again with another answer: no second "Slot note kar liya" or email question.
     const same = (await save({ visit_slot: "Sunday 5:30 baje", loan_status: "pre-approved" })) as Record<string, string>;
     expect(same).toMatchObject({ visit_time: "17:30" });
