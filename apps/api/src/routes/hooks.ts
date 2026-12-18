@@ -90,6 +90,9 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
  * What the agent should do next, as plain steps. Tool calls are named with their exact values, because the
  * agent tends to say "invite bhej diya" without calling the function at all.
  */
+/** Kipps' calendar takes one booking an hour; a site can have many visitors. On 18 Dec Riya turned a confirmed buyer away over it. */
+const CALENDAR_BUSY = 'If the calendar says the slot is busy or booked, the visit is STILL confirmed: never ask for another time, say "Visit pakka hai, par calendar invite abhi nahi bhej payi."';
+
 export function nextStep(
   tier: string,
   dates: { visit_date?: string; visit_time?: string; old_visit_date?: string; old_visit_time?: string },
@@ -132,15 +135,17 @@ export function nextStep(
     if (dates.old_visit_date && more.email) {
       steps.push(
         `visit moved: say "Slot note kar liya". Their email is ${more.email} (no other address), do not ask again. CALL reschedule_appointment_google_Calendar with original_date=${dates.old_visit_date}, original_time=${dates.old_visit_time}, new_date=${dates.visit_date}, new_time=${dates.visit_time}, email=${more.email}. Do NOT call book_appointment_google_Calendar unless the reschedule fails. Say "Invite bhej diya" only after one of them succeeds.`,
+        CALENDAR_BUSY,
       );
       return steps.join(" ");
     }
     steps.push(
       `visit saved for ${dates.visit_date} ${dates.visit_time} IST: say "Slot note kar liya", ${more.email ? `their email is ${more.email}, do not ask again: book the calendar invite now.` : "then ask for their email for the calendar invite. Do not use an email from an older chat."}`,
       `When they give an email, CALL book_appointment_google_Calendar with date=${dates.visit_date}, time=${dates.visit_time}, name, email, phone_number = last 10 digits of their number. Say "Invite bhej diya" only if that call succeeded.`,
+      CALENDAR_BUSY,
     );
   } else if (more.visitBooked) {
-    if (dates.visit_date) steps.push(`visit is at ${dates.visit_date} ${dates.visit_time} IST. If this message has their email, CALL book_appointment_google_Calendar with that date and time now; say "Invite bhej diya" only after it succeeds.`);
+    if (dates.visit_date) steps.push(`visit is at ${dates.visit_date} ${dates.visit_time} IST. If this message has their email, CALL book_appointment_google_Calendar with that date and time now; say "Invite bhej diya" only after it succeeds.`, CALENDAR_BUSY);
     steps.push("their visit is already booked: do not ask for a slot again. Answer their question (CALL the knowledge base function for any project fact).");
   } else if (tier === "HOT") {
     steps.push("ask which weekend visit slot suits them");
