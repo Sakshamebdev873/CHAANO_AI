@@ -5,8 +5,9 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { JUNK_TEXT, TierBadge } from "@/components/lead-labels";
 import { MarkCalledButton } from "@/components/mark-called-button";
+import { RepCoach } from "@/components/rep-coach";
 import { STAGE_LABEL, durationText, formatPhone } from "@/lib/api";
-import { CONSENT_TEXT, EVENT_TEXT, FEEDBACK_TEXT, eventDetail, type LeadDetail, openQuestions, when } from "@/lib/lead-detail";
+import { CONSENT_TEXT, EVENT_TEXT, FEEDBACK_TEXT, eventDetail, type LeadDetail, lastCoach, openQuestions, when } from "@/lib/lead-detail";
 import { serverApi } from "@/lib/server-api";
 import { requireSession } from "@/lib/session";
 
@@ -42,6 +43,8 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
   const junkText = lead.junkReason ? (JUNK_TEXT[lead.junkReason] ?? lead.junkReason) : null;
   const why = isJunk ? (junkText ?? lead.whyHot) : (lead.whyHot ?? junkText);
   const questions = openQuestions(lead.events);
+  const coach = lastCoach(lead.events);
+  const canCall = !isJunk && lead.stage !== "OPTOUT";
   const inr = (n: number) => (n >= 1e7 ? `₹${Math.round(n / 1e6) / 10}Cr` : n >= 1e5 ? `₹${Math.round(n / 1e4) / 10}L` : `₹${Math.round(n / 1e3)}k`);
   const noShow = lead.events.some((e) => e.type === "visit.no_show");
   const visitStatus = lead.visitAttendedAt
@@ -147,6 +150,8 @@ async function LeadView({ params }: { params: PageProps<"/dashboard/leads/[id]">
             </div>
           </section>
         ) : null}
+
+        {canCall ? <RepCoach leadId={lead.id} last={coach?.coach ?? null} lastAt={coach ? when.format(new Date(coach.at)) : null} /> : null}
 
         {questions.length ? (
           <section className="dash-c dash-in" aria-labelledby="oq-t">

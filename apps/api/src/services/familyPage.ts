@@ -1,5 +1,6 @@
 import { env } from "../env.js";
 import type { FamilyView } from "./familyService.js";
+import { QUESTION_MAX, QUICK_QUESTIONS, type FamilyQuestion } from "./familyQuestions.js";
 
 /**
  * The family page (/f/<token>), as plain HTML served by Express on the public ngrok domain. Inline styles only
@@ -30,6 +31,9 @@ h2{font-size:18px;margin:0 0 4px}.sub{margin:0 0 12px;color:#5b6b61;font-size:14
 button{display:block;width:100%;font:inherit;font-size:17px;font-weight:600;padding:14px;margin:0 0 10px;border:0;border-radius:12px;background:#2f6b4f;color:#fff;cursor:pointer}
 button.alt{background:#e7efe9;color:#2f6b4f}
 a{color:#2f6b4f}.small{font-size:12px;color:#7a877f;margin-top:18px}
+.chips{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 12px}.chips button{margin:0;font-size:15px;padding:12px 8px}
+textarea{width:100%;font:inherit;font-size:16px;padding:12px;border:1px solid #8a978f;border-radius:12px;margin:4px 0 10px;resize:vertical}
+label{font-size:14px;font-weight:600}.qa{border-top:1px solid #e4e0d8;padding:12px 0}.qa p{margin:0}.q{font-weight:600}.a{margin-top:4px!important}.note{background:#fdf3dc;border-radius:10px;padding:10px 12px;margin:0 0 12px}
 .done{font-size:20px;font-weight:600;margin:0 0 6px}
 `;
 
@@ -48,19 +52,43 @@ function facts(): string {
 <p class="small">📍 ${esc(env.PROJECT_ADDRESS)} · <a href="${esc(env.PROJECT_MAP_URL)}" rel="noopener">Map dekhein</a><br>MahaRERA: ${esc(env.PROJECT_RERA)}</p></div>`;
 }
 
+/** "Priya Kulkarni" is "Priya ji" at home. */
+const first = (name: string | null) => name?.trim().split(/\s+/)[0] || null;
+
 const header = (firstName: string | null) =>
-  `<p class="from">${firstName ? `${esc(firstName)} ji ne aapke saath share kiya` : "Aapke ghar se kisi ne share kiya"}</p>
+  `<p class="from">${first(firstName) ? `${esc(first(firstName)!)} ji ne aapke saath share kiya` : "Aapke ghar se kisi ne share kiya"}</p>
 <h1>${esc(env.PROJECT_NAME)}</h1><p class="loc">${esc(env.PROJECT_LOCALITY)}, Pune · 2 aur 3 BHK</p>`;
 
+export type Notice = "limit" | "empty" | "slow";
+
+/** "Koi sawaal?": one-tap questions, a text box, and the answers so far. Plain forms, so it works without JS. */
+function questions(token: string, firstName: string | null, asked: FamilyQuestion[], notice?: Notice): string {
+  const action = `/f/${esc(token)}/ask`;
+  const who = first(firstName) ? `${esc(first(firstName)!)} ji` : "jisne link bheja unhe";
+  const tell = first(firstName) ? `${who} ko` : who;
+  const note =
+    notice === "limit" ? `<p class="note" role="status">Aaj ke liye itne sawaal kaafi hain. Baaki visit pe ya call pe poochh lijiye.</p>`
+    : notice === "slow" ? `<p class="note" role="status">Thoda ruk kar phir poochhiye.</p>`
+    : notice === "empty" ? `<p class="note" role="status">Pehle apna sawaal likhiye.</p>`
+    : "";
+  const answers = asked
+    .map((q) => `<div class="qa"><p class="q">${esc(q.question)}</p><p class="a">${q.answer ? esc(q.answer) : `Iska pakka jawab abhi hamare paas nahi hai. Hamari team confirm karke ${tell} batayegi.`}</p></div>`)
+    .join("");
+  return `<div class="card" id="sawaal"><h2>Koi sawaal hai?</h2><p class="sub">Yahin poochhiye, jawab turant milega.</p>${note}
+<form method="post" action="${action}" class="chips">${QUICK_QUESTIONS.map((q) => `<button class="alt" name="topic" value="${esc(q.topic)}">${esc(q.label)}</button>`).join("")}</form>
+<form method="post" action="${action}"><label for="question">Ya apna sawaal likhiye</label><textarea id="question" name="question" rows="2" maxlength="${QUESTION_MAX}" required></textarea><button>Poochhiye</button></form>
+${answers}<p class="small">Jawab project ke pakke facts se aata hai, AI sirf sahi fact chunta hai. Phone number ya personal details mat likhiye.</p></div>`;
+}
+
 /** The page for a valid token. */
-export function renderFamilyPage(token: string, view: FamilyView): string {
+export function renderFamilyPage(token: string, view: FamilyView, asked: FamilyQuestion[] = [], notice?: Notice): string {
   const title = `${env.PROJECT_NAME}, ${env.PROJECT_LOCALITY}`;
   const action = `/f/${esc(token)}/visit`;
   if (view.state === "closed") return shell(title, `<h1>${esc(env.PROJECT_NAME)}</h1><p class="loc">${esc(env.PROJECT_LOCALITY)}, Pune</p>${facts()}`, false);
 
   if (view.state === "done") {
     const when = view.slot ? `${esc(view.slot)} ko milte hain 🙏` : "Hamari team jaldi sampark karegi 🙏";
-    return shell(title, `${header(view.firstName)}<div class="card"><p class="done">Dhanyavaad! ✅</p><p>Aapka jawab mil gaya. ${when}</p></div>${facts()}`, false);
+    return shell(title, `${header(view.firstName)}<div class="card"><p class="done">Dhanyavaad! ✅</p><p>Aapka jawab mil gaya. ${when}</p></div>${questions(token, view.firstName, asked, notice)}${facts()}`, false);
   }
 
   const ask =
@@ -69,7 +97,7 @@ export function renderFamilyPage(token: string, view: FamilyView): string {
 <form method="post" action="${action}">${view.slots.map((s, i) => `<button name="slot" value="${esc(s)}"${i ? ' class="alt"' : ""}>${esc(s)}</button>`).join("")}</form>`
       : `<h2>Visit ${esc(view.slot)} ko booked hai</h2><p class="sub">Aap bhi saath aayenge?</p>
 <form method="post" action="${action}"><button name="join" value="1">Haan, saath aayenge</button></form>`;
-  return shell(title, `${header(view.firstName)}<div class="card">${ask}</div>${facts()}<p class="small">Koi sawaal ho toh ${view.firstName ? esc(view.firstName) + " ji se" : "jisne bheja unse"} poochh lijiye, ya visit pe hamari team se.</p>`, true);
+  return shell(title, `${header(view.firstName)}<div class="card">${ask}</div>${questions(token, view.firstName, asked, notice)}${facts()}`, true);
 }
 
 /** Bad or tampered token. Says nothing about any lead. */
@@ -77,5 +105,5 @@ export function renderFamilyNotFound(): string {
   return shell("Link nahi mila", `<div class="card"><p class="done">Ye link sahi nahi hai</p><p>Jisne bheja hai unse naya link maang lijiye.</p></div>`, false);
 }
 
-/** Records the open from the browser (a link-preview bot runs no JS, so it can't count as an open). */
-export const FAMILY_JS = `(function(){var u=location.pathname.replace(/\\/+$/,"")+"/opened";try{if(navigator.sendBeacon&&navigator.sendBeacon(u))return}catch(e){}try{fetch(u,{method:"POST",keepalive:true})}catch(e){}})();`;
+/** Records the open from the browser (a link-preview bot runs no JS, so it can't count as an open). ?q= = back from a question, not a new open. */
+export const FAMILY_JS = `(function(){if(/[?&]q=/.test(location.search))return;var u=location.pathname.replace(/\\/+$/,"")+"/opened";try{if(navigator.sendBeacon&&navigator.sendBeacon(u))return}catch(e){}try{fetch(u,{method:"POST",keepalive:true})}catch(e){}})();`;

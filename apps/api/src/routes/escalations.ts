@@ -3,7 +3,7 @@ import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { requireServer } from "../middleware/auth.js";
-import { ackEscalation, verifyAckToken } from "../services/escalationService.js";
+import { ackEscalation, verifyAckToken, waitingEscalations } from "../services/escalationService.js";
 import { startNoReplyCall } from "../services/followUpService.js";
 
 export const escalationsRouter = Router();
@@ -55,16 +55,9 @@ escalationsRouter.post("/api/escalations/:id/ack", requireServer, async (req, re
 
 /** Open escalations for the dashboard: who is waiting on which rep, and for how long. */
 escalationsRouter.get("/api/escalations", requireServer, async (_req, res) => {
-  const rows = await prisma.escalation.findMany({
-    where: { status: { in: ["PENDING", "ESCALATED"] } },
-    orderBy: { dueAt: "asc" },
-    take: 50,
-    include: {
-      rep: { select: { name: true, isBackup: true } },
-      lead: { select: { id: true, firstName: true, phone: true, leadScore: true, whyHot: true } },
-    },
-  });
-  res.json({ escalations: rows });
+  const rows = await waitingEscalations();
+  // Most urgent first; the whole queue, so the count on the dashboard is right.
+  res.json({ escalations: rows.sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime()) });
 });
 
 /**

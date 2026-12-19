@@ -64,6 +64,12 @@ export async function handleTap(lead: Lead, tap: BuyerTap, at: Date): Promise<vo
       await recordConsent(lead.id, yes ? "updates_optin" : "updates_optout", "buyer_tap", { at: iso });
       return;
     }
+    case "start": {
+      // Only after a STOP. The next save scores the lead afresh, so a buyer who came back can reach a rep again.
+      const back = await prisma.lead.updateMany({ where: { id: lead.id, stage: "OPTOUT" }, data: { stage: "CONTACTED", tier: null, leadScore: null, whyHot: null, followUpOptIn: null } });
+      if (back.count > 0) await recordConsent(lead.id, "optin_again", "whatsapp_start", { at: iso });
+      return;
+    }
     default:
       await prisma.event.create({ data: { leadId: lead.id, type: "tap.logged", payload: { tap, at: iso } } });
   }

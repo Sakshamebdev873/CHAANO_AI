@@ -123,7 +123,10 @@ const schema = z.object({
     .string()
     .optional()
     .transform((v) => v === "1" || v === "true"),
+  /** Gemini, for the Rep Coach and `pnpm agreement`. Either name works. Unset = the coach uses the saved fields only. */
   LLM_API_KEY: optional,
+  GEMINI_API_KEY: optional,
+  LLM_MODEL: optional.transform((v) => v ?? "gemini-2.5-flash"),
 });
 
 export type Env = z.infer<typeof schema>;

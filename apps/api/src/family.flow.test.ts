@@ -101,7 +101,7 @@ describe.skipIf(!run)("family loop (db)", { timeout: 30_000 }, () => {
     // The page now thanks them; a second tap changes nothing.
     const done = await request(app).get(`/f/${token}`);
     expect(done.text).toContain("Dhanyavaad");
-    expect(done.text).not.toContain("<button");
+    expect(done.text).not.toContain('/visit"');
     await request(app).post(`/f/${token}/visit`).type("form").send({ slot: sat }).expect(303);
     await drain();
     expect(await prisma.qualification.count({ where: { leadId: lead.id, source: "FAMILY_PAGE" } })).toBe(1);
@@ -112,7 +112,8 @@ describe.skipIf(!run)("family loop (db)", { timeout: 30_000 }, () => {
   });
 
   it("visit already booked: the family can only join; an opted-out lead gets facts only; a bad token is 404", async () => {
-    await save({ ...CHAT, visit_slot: "Sat 19 Dec, 4pm" });
+    const [booked] = weekendSlots(); // a coming date: a slot in the past is refused
+    await save({ ...CHAT, visit_slot: booked });
     const lead = await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340077" } });
     const token = familyToken(lead.id);
     const page = await request(app).get(`/f/${token}`);
@@ -120,7 +121,7 @@ describe.skipIf(!run)("family loop (db)", { timeout: 30_000 }, () => {
     await request(app).post(`/f/${token}/visit`).type("form").send({ join: "1" }).expect(303);
     await drain();
     const after = await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } });
-    expect(after).toMatchObject({ decisionMaker: FAMILY_DECISION, visitSlotText: "Sat 19 Dec, 4pm", stage: "VISIT_BOOKED" });
+    expect(after).toMatchObject({ decisionMaker: FAMILY_DECISION, visitSlotText: booked, stage: "VISIT_BOOKED" });
     expect(await events(lead.id)).toContain("family.joined");
 
     await prisma.lead.update({ where: { id: lead.id }, data: { stage: "OPTOUT", decisionMaker: "wife" } });
@@ -132,5 +133,36 @@ describe.skipIf(!run)("family loop (db)", { timeout: 30_000 }, () => {
 
     await request(app).get(`/f/${lead.id}.forged`).expect(404);
     await request(app).post(`/f/${lead.id}.forged/visit`).type("form").send({ join: "1" }).expect(404);
+  });
+
+  it("family questions: a fact answers at once, an unknown one goes to the rep, repeats and floods are held", async () => {
+    await save(CHAT);
+    const lead = await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340077" } });
+    const token = familyToken(lead.id);
+    const ask = (body: Record<string, string>) => request(app).post(`/f/${token}/ask`).type("form").send(body);
+
+    const first = await ask({ topic: "school" });
+    expect(first.status).toBe(303);
+    expect(first.headers.location).toBe(`/f/${token}?q=1#sawaal`);
+    expect((await request(app).get(`/f/${token}?q=1`)).text).toContain("schools 3 km ke andar");
+
+    await ask({ topic: "builder" }).expect(303);
+    await ask({ topic: "builder" }).expect(303); // a double tap is one question
+    const page = await request(app).get(`/f/${token}`);
+    expect(page.text).toContain("confirm karke Priya ji ko batayegi");
+    const open = await prisma.event.findMany({ where: { leadId: lead.id, type: "qual.open_question" } });
+    expect(open).toHaveLength(1);
+    expect(open[0]!.payload).toMatchObject({ source: "FAMILY_PAGE", question: "Builder ka track record kaisa hai?" });
+
+    expect((await ask({ question: "  " })).headers.location).toContain("q=empty");
+    await request(app).post(`/f/${lead.id}.forged/ask`).type("form").send({ topic: "school" }).expect(404);
+
+    // Ten a day per lead: one link can go round a whole family group.
+    await prisma.event.createMany({ data: Array.from({ length: 8 }, (_, i) => ({ leadId: lead.id, type: "family.question", payload: { question: `q${i}`, answer: null } })) });
+    expect((await ask({ topic: "loan" })).headers.location).toContain("q=limit");
+
+    await prisma.lead.update({ where: { id: lead.id }, data: { stage: "OPTOUT" } });
+    expect((await ask({ topic: "loan" })).headers.location).toContain("q=closed");
+    expect((await request(app).get(`/f/${token}`)).text).not.toContain("sawaal");
   });
 });

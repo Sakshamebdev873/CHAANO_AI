@@ -278,6 +278,30 @@ export async function ackEscalation(escalationId: string, via: "whatsapp" | "web
 }
 
 /**
+ * Who still waits on a call: one row per buyer, the newest. An escalation that moved to the backup stays ESCALATED,
+ * so the same buyer had two rows, and the first one outlived the call. Buyers who said STOP or turned out junk
+ * are not in the queue: nobody may call them.
+ */
+export async function waitingEscalations(repId?: string) {
+  const rows = await prisma.escalation.findMany({
+    where: { status: { in: ["PENDING", "ESCALATED"] }, lead: { stage: { notIn: ["OPTOUT", "JUNK"] } }, ...(repId ? { repId } : {}) },
+    orderBy: { createdAt: "desc" },
+    take: 500,
+    include: {
+      rep: { select: { name: true, isBackup: true } },
+      lead: { select: { id: true, firstName: true, phone: true, leadScore: true, whyHot: true, escalations: { where: { status: "ACKED" }, orderBy: { ackedAt: "desc" }, take: 1, select: { ackedAt: true } } } },
+    },
+  });
+  const seen = new Set<string>();
+  return rows.flatMap(({ lead: { escalations, ...lead }, ...row }) => {
+    const acked = escalations[0]?.ackedAt;
+    if (seen.has(row.leadId) || (acked && acked >= row.createdAt)) return [];
+    seen.add(row.leadId);
+    return [{ ...row, lead }];
+  });
+}
+
+/**
  * WhatsApp ack: the rep's phone, and the lead's phone when the card's button carries it. `leadPhone` is a full
  * E.164 number or just its last digits (4+), which is what the rep sees when asked "which buyer?".
  */
@@ -296,7 +320,13 @@ export async function ackByPhones(repPhone: string, leadPhone?: string): Promise
   });
   if (open.length === 0) return { ok: false, error: "not_found" };
   // Several buyers match (no lead phone, or last digits that fit two): acking the newest could close the wrong card.
-  const leads = new Map(open.map((e) => [e.lead.id, e.lead]));
+  let leads = new Map(open.map((e) => [e.lead.id, e.lead]));
+  if (leads.size > 1) {
+    // Buyers someone has called since don't count: only those still waiting can be the one meant.
+    const waiting = new Set((await waitingEscalations(rep.id)).map((e) => e.leadId));
+    const still = new Map([...leads].filter(([id]) => waiting.has(id)));
+    if (still.size > 0) leads = still;
+  }
   if (leads.size > 1) {
     return {
       ok: false,
@@ -304,7 +334,7 @@ export async function ackByPhones(repPhone: string, leadPhone?: string): Promise
       leads: [...leads.values()].map((l) => ({ name: l.firstName ?? "Buyer", phoneEnd: l.phone.slice(-4) })),
     };
   }
-  return ackEscalation(open[0]!.id, "whatsapp");
+  return ackEscalation(open.find((e) => leads.has(e.lead.id))!.id, "whatsapp");
 }
 
 /**

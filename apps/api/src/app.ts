@@ -24,7 +24,8 @@ export function createApp() {
 
   app.use(helmet());
   app.use(cors({ origin: env.WEB_ORIGIN.split(",").map((o) => o.trim()) }));
-  app.use(express.json({ limit: "200kb" }));
+  // Postgres can't store a NUL character: one in a name or a chat line used to fail the whole save.
+  app.use(express.json({ limit: "200kb", reviver: (_key, value: unknown) => (typeof value === "string" ? value.replaceAll("\0", "") : value) }));
   app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === "/health" } }));
 
   app.use(healthRouter);

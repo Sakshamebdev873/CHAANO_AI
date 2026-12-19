@@ -13,7 +13,9 @@ export type BuyerTap =
   | "feedback_ok"
   | "feedback_bad"
   | "optin_yes"
-  | "optin_no";
+  | "optin_no"
+  /** Typed after a STOP: "you may message me again". */
+  | "start";
 
 /** Button labels exactly as the approved templates have them (call_offer, visit_day, visit_missed, visit_feedback, updates_optin, visit_confirmation/visit_reminder). */
 const BUTTONS: Record<string, BuyerTap> = {
@@ -28,6 +30,8 @@ const BUTTONS: Record<string, BuyerTap> = {
   "pasand nahi aayi": "feedback_bad",
   "haan, bhejte raho": "optin_yes",
   "nahi, abhi nahi": "optin_no",
+  start: "start",
+  unstop: "start",
 };
 
 const NEGATION = /\b(mat|nahi|nahin|don'?t|do not|never|band)\b/i;

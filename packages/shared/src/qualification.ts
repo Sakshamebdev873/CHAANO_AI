@@ -18,18 +18,37 @@ import {
 /** LLM tools fill unknown slots with "null", "N/A", "-"... Treat all of those as missing. */
 const BLANK = /^(|null|none|nil|n\/?a|-+|undefined|not (given|shared|mentioned)|nahi bataya)$/i;
 
+/** Cut to n characters without splitting an emoji in two: Postgres refuses half of one inside JSON. */
+export const cut = (s: string, n: number) => s.slice(0, n).replace(/[\uD800-\uDBFF]$/, "");
+
 const text = z
   .union([z.string(), z.number(), z.boolean(), z.null()])
   .optional()
   .transform((v) => {
     if (v === null || v === undefined || v === false) return undefined;
     const s = String(v).trim();
-    return BLANK.test(s) ? undefined : s.slice(0, 500);
+    return BLANK.test(s) ? undefined : cut(s, 500);
   });
 
 /** "no", "not booked yet", "pending"... in a slot field mean no visit, not a slot called "no". */
 const NO_SLOT = /^(no|nope|nahi|nahin|false|pending|tbd|tba|later|baad mein|abhi nahi|not (yet|booked|scheduled|fixed|decided)( yet)?)[.!]*$/i;
-const slot = text.transform((s) => (s === undefined || NO_SLOT.test(s) ? undefined : s));
+
+const DAY_OR_TIME =
+  /\d|\b(?:sun|mon|tues?|wed|thurs?|fri|sat|(?:sun|mon|tues|wednes|thurs|fri|satur)day|ravi[vw]aa?r|itwaa?r|som[vw]aa?r|mangal[vw]aa?r|budh[vw]aa?r|guru[vw]aa?r|shukra[vw]aa?r|shani[vw]aa?r|aaj|today|kal|tomorrow|parson?|weekend|week|hafte|subah|morning|shaam|sham|evening|dopahar|afternoon|jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)\b/i;
+const CLOCK = /\b\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|baje)\b|\b\d{1,2}:\d{2}\b/i;
+const DOUBT = /\b(?:nahi|nahin|nhi|not|cannot|can'?t|unable|mushkil|cancel|shayad|maybe|later|baad mein|soch\w*|decide)\b/i;
+const WILL_TELL = /\bbata(?:t[aie]|un?ga|un?gi|enge|yenge|ati|dunga|dungi)\b|\b(?:will|let you) (?:tell|know|confirm)\b/i;
+
+/**
+ * Does this slot text name a day or a time? An LLM fills the field with whatever the buyer said, and
+ * "pata nahi", "nahi aa sakta" or "kal bataunga" used to book a visit, make the lead HOT and card the rep.
+ */
+export function namesVisitTime(raw: string): boolean {
+  const t = romanizeHindi(raw);
+  if (NO_SLOT.test(t.trim()) || !DAY_OR_TIME.test(t) || WILL_TELL.test(t)) return false;
+  return CLOCK.test(t) || !DOUBT.test(t);
+}
+const slot = text.transform((s) => (s === undefined || !namesVisitTime(s) ? undefined : s));
 
 /** "not interested", "no, not soon", "abhi nahi" do not mean "will visit". */
 const NOT_COMING = /^(no|nope|nahi|nahin)\b|not (interested|soon|now|sure|coming|planning)|abhi nahi|nahi aa/i;
@@ -89,7 +108,7 @@ export const qualificationPayloadSchema = z
      * A question the agent could not answer from the Knowledge Base ("photos bhejo", "kaunsa floor khali hai").
      * Noted for the expert; the chat goes on. Not a handoff.
      */
-    open_question: text.transform((s) => s?.slice(0, 300)),
+    open_question: text.transform((s) => s && cut(s, 300)),
     /** The buyer asked for a call ("mujhe call karo"): the AI calls them (consent logged). */
     call_request: flag,
     /** Loan Mitra: monthly take-home ("90k", "1.2 lakh"), EMIs already paid, savings for the down payment. */
@@ -100,7 +119,7 @@ export const qualificationPayloadSchema = z
     wants_cost_sheet: flag,
     /** After the visit: what the buyer did not like ("bahut mehenga hai"). */
     /** The feedback button itself ("Pasand nahi aayi") is not a reason: Riya is about to ask for one. */
-    objection: text.transform((s) => (parseBuyerTap(s)?.startsWith("feedback_") ? undefined : s?.slice(0, 300))),
+    objection: text.transform((s) => (parseBuyerTap(s)?.startsWith("feedback_") ? undefined : s && cut(s, 300))),
     /** broker / rent / commercial / other_city / student / job_seeker / competitor / optout */
     disqualifier: text,
     /** Questions the lead actually answered. */

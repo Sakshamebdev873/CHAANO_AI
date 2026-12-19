@@ -11,6 +11,8 @@ import { pollKippsQualifications } from "./services/kippsPoll.js";
 import { retryFailedSyncs } from "./services/kippsSync.js";
 import { getEscalationSetting } from "./services/workspaceSettings.js";
 
+const KEEP_AWAKE_MS = 10 * 60_000;
+
 /**
  * In-process worker. Every WORKER_INTERVAL_SECONDS: hand chats to a person when Riya said her handoff
  * line (Kipps does not reliably call our handoff hook), move overdue escalations to the backup rep,
@@ -81,6 +83,14 @@ export function startWorker(): () => void {
 
   const timer = setInterval(() => void tick(), env.WORKER_INTERVAL_SECONDS * 1000);
   timer.unref();
+  // Render's free plan stops a service 15 minutes after its last web request, and this worker with it: reminders
+  // and the backup rep would wait for the next visitor. One request to our own public address keeps it up.
+  // Render sets RENDER_EXTERNAL_URL itself, so nothing happens anywhere else.
+  const self = process.env.RENDER_EXTERNAL_URL;
+  const awake = self
+    ? setInterval(() => void fetch(new URL("/health", self), { signal: AbortSignal.timeout(20_000) }).catch((err: unknown) => logger.warn({ err }, "keep-awake request failed")), KEEP_AWAKE_MS)
+    : undefined;
+  awake?.unref();
   void recoverInterrupted()
     .then((n) => n > 0 && logger.info({ n }, "follow-ups interrupted by a restart put back in line"))
     .catch((err: unknown) => logger.error({ err }, "recovering interrupted follow-ups failed"))
@@ -93,5 +103,8 @@ export function startWorker(): () => void {
       ),
     )
     .catch((err: unknown) => logger.error({ err }, "worker started; backup window unreadable"));
-  return () => clearInterval(timer);
+  return () => {
+    clearInterval(timer);
+    clearInterval(awake);
+  };
 }

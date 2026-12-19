@@ -12,11 +12,14 @@ import { storeFile } from "../services/fileService.js";
 import { enqueueKippsSync, syncLeadToKipps } from "../services/kippsSync.js";
 import { type LeadGroup, upsertLeadGroup } from "../services/leadService.js";
 import { isTruthy, parseLeadFile } from "../services/upload.js";
+import { buildCoach } from "../services/coachService.js";
 import { buildProofPack } from "../services/proofService.js";
 
 export const leadsRouter = Router();
 
 const formLimiter = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: "draft-8", legacyHeaders: false });
+/** Each press is a paid LLM call. */
+const coachLimiter = rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: "draft-8", legacyHeaders: false });
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
 
 /**
@@ -65,10 +68,11 @@ leadsRouter.post("/api/leads/upload", requireServer, upload.single("file"), asyn
     return;
   }
   const fields = uploadFieldsSchema.parse(req.body ?? {});
+  // Read it first: a file we can't use is not kept, and does not show up as an upload with no numbers.
+  const { kind, rows } = await parseLeadFile(req.file.buffer, req.file.originalname);
   // Keep the original file in Cloudinary (private). Runs alongside the import; never blocks it.
   const stored = storeFile(req.file.buffer, { purpose: "lead_upload", fileName: req.file.originalname, mimeType: req.file.mimetype });
-  stored.catch(() => undefined); // a parse error below must not leave this promise unhandled
-  const { kind, rows } = await parseLeadFile(req.file.buffer, req.file.originalname);
+  stored.catch(() => undefined); // an import error below must not leave this promise unhandled
   const fileConsent = isTruthy(fields.consent);
 
   const rejected: { row: number; reason: string }[] = [];
@@ -139,6 +143,13 @@ const listQuery = filterQuery.extend({
   cursor: z.string().optional(),
 });
 
+/** Search box → filter. Numbers are found however they are typed ("98220 55001"), and % or _ are plain characters. */
+function searchWhere(q: string): Prisma.LeadWhereInput {
+  const text = q.replace(/\s+/g, " ").replace(/[\\%_]/g, "\\$&");
+  const digits = /^[+\d\s()-]+$/.test(q) ? q.replace(/\D/g, "").replace(/^0+/, "") : "";
+  return { OR: [...(digits ? [{ phone: { contains: digits } }] : []), { firstName: { contains: text, mode: "insensitive" } }, { project: { contains: text, mode: "insensitive" } }] };
+}
+
 /** The same filters for the list, its total and the CSV export. */
 export function leadListWhere(f: z.infer<typeof filterQuery>): Prisma.LeadWhereInput {
   const { tier, stage, q, simulated, source } = f;
@@ -147,7 +158,7 @@ export function leadListWhere(f: z.infer<typeof filterQuery>): Prisma.LeadWhereI
     ...(stage ? { stage } : {}),
     ...(simulated ? { isSimulated: simulated === "true" } : {}),
     ...(source ? { sources: { has: source } } : {}),
-    ...(q ? { OR: [{ phone: { contains: q } }, { firstName: { contains: q, mode: "insensitive" } }, { project: { contains: q, mode: "insensitive" } }] } : {}),
+    ...(q ? searchWhere(q) : {}),
   };
 }
 
@@ -202,6 +213,20 @@ leadsRouter.get("/api/leads/:id/proof", requireServer, async (req, res) => {
     return;
   }
   res.json({ pack });
+});
+
+/** Rep Coach: what to say to this buyer on the call. Saved on the timeline, so the page shows the last one. */
+leadsRouter.post("/api/leads/:id/coach", requireServer, coachLimiter, async (req, res) => {
+  const coach = await buildCoach(String(req.params.id));
+  if (coach === "not_found") {
+    res.status(404).json({ error: "not_found" });
+    return;
+  }
+  if (coach === "optout" || coach === "junk") {
+    res.status(409).json({ error: "do_not_call", message: coach === "optout" ? "This buyer said STOP. Don't call them." : "This lead is junk, so there is no call to prepare." });
+    return;
+  }
+  res.json({ coach });
 });
 
 leadsRouter.get("/api/leads/:id", requireServer, async (req, res) => {

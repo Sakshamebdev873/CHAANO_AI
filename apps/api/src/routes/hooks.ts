@@ -63,11 +63,11 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
   // The saved slot, not the words in this payload: "Saturday 4pm" sent again after the visit would read as next week.
   const { date: oldDate, time: oldTime } = result.movedFrom ? istParts(result.movedFrom) : { date: undefined, time: undefined };
   const dates = { ...agentDateHints(result.visitAt && result.visitAt > new Date() ? result.visitAt.toISOString() : result.newBooking ? parsed.data.visit_slot : null), ...(oldDate ? { old_visit_date: oldDate, old_visit_time: oldTime } : {}) };
-  const more = { visitBooked: result.visitBooked, sameSlot: !result.newBooking, wasHot: result.wasHot, objection: Boolean(parsed.data.objection), laterCall: /^call\b/i.test(parsed.data.open_question ?? ""), email: result.newBooking ? await latestBuyerEmail(result.leadId).catch(() => undefined) : undefined };
+  const more = { badSlot: result.badSlot, visitBooked: result.visitBooked, sameSlot: !result.newBooking, wasHot: result.wasHot, objection: Boolean(parsed.data.objection), laterCall: /^call\b/i.test(parsed.data.open_question ?? ""), email: result.newBooking ? await latestBuyerEmail(result.leadId).catch(() => undefined) : undefined };
   // "Wife se puchna padega": hand Riya the family link and the exact message to forward (once per lead).
   const family = await offerFamilyLink(result.leadId, {
     decisionMakerText: parsed.data.decision_maker,
-    visitSlot: parsed.data.visit_slot,
+    visitSlot: result.badSlot ? undefined : parsed.data.visit_slot,
     tier: result.tier,
     stage: result.stage,
   }).catch(() => undefined);
@@ -82,7 +82,7 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
     ...(call ? { call } : {}),
     ...(result.loanCheck ? { loan_check: result.loanCheck } : {}),
     ...(result.costSheet ? { cost_sheet: result.costSheet } : {}),
-    next: nextStep(result.tier, dates, family?.message, result.openQuestion, call, result.loanCheck, result.costSheet, more),
+    next: result.stage === "OPTOUT" && result.tier !== "JUNK" ? STOPPED_EARLIER : nextStep(result.tier, dates, family?.message, result.openQuestion, call, result.loanCheck, result.costSheet, more),
   });
 });
 
@@ -90,6 +90,10 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
  * What the agent should do next, as plain steps. Tool calls are named with their exact values, because the
  * agent tends to say "invite bhej diya" without calling the function at all.
  */
+/** They said STOP once and are writing again: no rep is told, so no call or visit may be promised until they write START. */
+export const STOPPED_EARLIER =
+  'this buyer said STOP earlier, so nothing is booked and no expert will call. Never say a call or a visit is booked. Answer their question (CALL the knowledge base function for any project fact). If they want a visit or a call, say "Aapne pehle messages band karwaye the. Dobara shuru karne ke liye bas START likh dijiye." After they write START, call save_qualification again with all their answers.';
+
 /** Kipps' calendar takes one booking an hour; a site can have many visitors. On 18 Dec Riya turned a confirmed buyer away over it. */
 const CALENDAR_BUSY = 'If the calendar says the slot is busy or booked, the visit is STILL confirmed: never ask for another time, say "Visit pakka hai, par calendar invite abhi nahi bhej payi."';
 
@@ -101,7 +105,7 @@ export function nextStep(
   call?: string,
   loanCheckLine?: string,
   costSheetLine?: string,
-  more: { visitBooked?: boolean; wasHot?: boolean; objection?: boolean; laterCall?: boolean; sameSlot?: boolean; email?: string } = {},
+  more: { badSlot?: "past" | "closed"; visitBooked?: boolean; wasHot?: boolean; objection?: boolean; laterCall?: boolean; sameSlot?: boolean; email?: string } = {},
 ): string {
   if (tier === "JUNK") return "junk: thank them politely and close the chat";
   const steps: string[] = [];
@@ -123,6 +127,12 @@ export function nextStep(
   if (more.objection) {
     // They have just said what they did not like: a cheerful "Bahut badhiya!" here reads as not listening.
     steps.push('visit feedback noted: say "Shukriya batane ke liye. Main yeh hamare expert ko bata rahi hoon, woh aapse is par baat karenge." Nothing else: no cheerful line, no other project, no visit slot.');
+    return steps.join(" ");
+  }
+  if (more.badSlot) {
+    steps.push(
+      `visit NOT booked: ${more.badSlot === "past" ? "that day or time has already passed, or there is no such date" : "the site is closed at that time"}. Never say it is booked or noted. Ask for another time: Saturday or Sunday 11 am, 12:30 pm, 4 pm or 5:30 pm, or a weekday from 11 am to 6 pm. Then call save_qualification with the new visit_slot.${more.visitBooked ? " Their earlier visit stays booked until then." : ""}`,
+    );
     return steps.join(" ");
   }
   // Once: a HOT buyer asking about the loan later must not hear the same promise after every answer.

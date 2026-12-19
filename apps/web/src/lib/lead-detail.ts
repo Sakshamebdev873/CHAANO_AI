@@ -49,6 +49,23 @@ export interface LeadDetail {
   events: { id: string; type: string; payload: Record<string, unknown>; createdAt: string }[];
 }
 
+/** The Rep Coach sheet, as the API saves it on the timeline (`coach.prepared`). */
+export interface Coach {
+  opener: string;
+  wants: string[];
+  blockers: { point: string; say: string }[];
+  ask: string[];
+  avoid: string[];
+  source: "llm" | "rules";
+  chatMessages: number;
+}
+
+/** The newest sheet, or null when the rep has not asked for one yet. */
+export function lastCoach(events: LeadDetail["events"]): { coach: Coach; at: string } | null {
+  const e = events.filter((x) => x.type === "coach.prepared").sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  return e ? { coach: e.payload as unknown as Coach, at: e.createdAt } : null;
+}
+
 export const when = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
 
 /** What each audit event means, in a line. The timeline is the "agent trace" in the demo. */
@@ -90,6 +107,7 @@ export const EVENT_TEXT: Record<string, string> = {
   "family.opened": "Family opened the project page",
   "family.visit_booked": "Family picked a visit slot",
   "family.joined": "Family will join the visit",
+  "family.question": "Family asked on the project page",
   "buyer.tap": "Buyer tapped a button",
   "buyer.email": "Buyer gave an email for the calendar invite",
   "tap.logged": "Buyer tap noted",
@@ -107,6 +125,7 @@ export const EVENT_TEXT: Record<string, string> = {
   "arrived.sent": "Rep told the buyer has arrived",
   "arrived.logged": "Arrival note for the rep ready (template not connected yet)",
   "arrived.failed": "Arrival note to the rep failed",
+  "coach.prepared": "Call coach prepared for the rep",
   "consent.whatsapp_optin": "Consent: WhatsApp opt-in",
   "consent.updates_optin": "Consent: wants updates after 7 days",
   "consent.updates_optout": "Consent: no updates, please",
@@ -128,7 +147,8 @@ export const FEEDBACK_TEXT: Record<string, string> = { good: "Bahut achhi", ok: 
 export function eventDetail(e: LeadDetail["events"][number]): string {
   const p = e.payload;
   if (e.type === "qual.saved") return `${p.source === "FAMILY_PAGE" ? "from the family page · " : ""}${p.tier} · score ${p.score}${p.kippsTier ? ` · Kipps said ${p.kippsTier}` : ""}`;
-  if (e.type === "qual.open_question") return String(p.question ?? "");
+  if (e.type === "qual.open_question") return `${p.source === "FAMILY_PAGE" ? "from the family · " : ""}${String(p.question ?? "")}`;
+  if (e.type === "family.question") return `${String(p.question ?? "")} · ${p.answer ? "answered from project facts" : "team to confirm"}`;
   if (e.type === "family.opened") return Number(p.count) > 1 ? `opened ${Number(p.count)} times` : "";
   if ((e.type === "family.visit_booked" || e.type === "family.joined") && p.slot) return String(p.slot);
   if (e.type === "lead.merged") return `enquiry #${p.enquiryCount} from ${(p.sources as string[] | undefined)?.join(", ")}`;

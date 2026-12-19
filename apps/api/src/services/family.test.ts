@@ -41,7 +41,7 @@ describe("weekendSlots (IST)", () => {
   it.each([
     ["Wed 16 Dec 2026, 10:00 IST", "2026-12-16T04:30:00Z", ["Sat 19 Dec, 11am", "Sun 20 Dec, 11am"]],
     ["Fri 18 Dec, 23:00 IST", "2026-12-18T17:30:00Z", ["Sat 19 Dec, 11am", "Sun 20 Dec, 11am"]],
-    ["Sat 19 Dec, 01:30 IST (still Fri in UTC)", "2026-12-18T20:00:00Z", ["Sat 26 Dec, 11am", "Sun 27 Dec, 11am"]],
+    ["Sat 19 Dec, 01:30 IST (still Fri in UTC)", "2026-12-18T20:00:00Z", ["Sun 20 Dec, 11am", "Sat 26 Dec, 11am"]],
     ["Sun 20 Dec", "2026-12-20T06:00:00Z", ["Sat 26 Dec, 11am", "Sun 27 Dec, 11am"]],
     ["Thu 31 Dec (year rolls over)", "2026-12-31T06:00:00Z", ["Sat 2 Jan, 11am", "Sun 3 Jan, 11am"]],
   ])("%s", (_name, iso, want) => {
@@ -118,10 +118,11 @@ describe("family page", () => {
     expect(html).toContain('name="join"');
     expect(html).toContain("Aapke ghar se kisi ne share kiya");
   });
-  it("done and closed: no buttons, no beacon; closed shows no name", () => {
+  it("done and closed: no visit buttons, no beacon; closed shows no name and takes no questions", () => {
     const done = page.renderFamilyPage(token, { state: "done", firstName: "Priya", slot: "Sat 19 Dec, 11am" });
     expect(done).toContain("Dhanyavaad");
-    expect(done).not.toContain("<button");
+    expect(done).not.toContain('/visit"');
+    expect(done).toContain('/ask"');
     expect(done).not.toContain("family.js");
     const closed = page.renderFamilyPage(token, { state: "closed" });
     expect(closed).not.toContain("<button");

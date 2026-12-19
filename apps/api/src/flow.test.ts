@@ -10,9 +10,13 @@ import { checkDeliveries } from "./services/deliveryService.js";
 import { ackToken, cardNotReceived, escalateDue } from "./services/escalationService.js";
 import { env } from "./env.js";
 import { sendDueFollowUps } from "./services/followUpService.js";
+import { weekendSlots } from "./services/familyService.js";
+import { detectBuyerTaps } from "./services/buyerTapWatch.js";
 import { detectHandoffs } from "./services/handoffWatch.js";
 import { detectRepAcks } from "./services/repAckWatch.js";
 
+/** A coming weekend day: a slot in the past is refused. */
+const SLOT = weekendSlots()[0];
 const run = process.env.DB_TESTS === "1";
 const app = createApp();
 const HOOK = { "X-Chhaano-Secret": "test-secret" };
@@ -27,7 +31,7 @@ const HOT = {
   timeline: "2 mahine",
   loan_status: "pre-approved",
   decision_maker: "khud",
-  visit_slot: "Sat 21 Dec, 11am",
+  visit_slot: SLOT,
   lead_status: "Hot",
   lead_score: 84,
 };
@@ -81,7 +85,7 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
       include: { qualifications: true, escalations: { include: { rep: true } }, events: true },
     });
     expect(lead.tier).toBe("HOT");
-    expect(lead.visitSlotText).toBe("Sat 21 Dec, 11am");
+    expect(lead.visitSlotText).toBe(SLOT);
     expect(lead.whyHot).toMatch(/^Score \d+/);
     expect(lead.qualifications.map((q) => q.source).sort()).toEqual(["KIPPS_AGENT", "RUBRIC"]);
     expect(lead.qualifications.find((q) => q.source === "KIPPS_AGENT")).toMatchObject({ score: 84, tier: "HOT" });
@@ -197,7 +201,18 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
     await save({ phone: "9812340004", notes: "STOP" });
     const later = await save({ ...HOT, phone: "9812340004" });
     expect(later.body.stage).toBe("OPTOUT");
+    // No rep is told, so the buyer must not hear "15 minute mein call karenge".
+    expect(later.body.next).not.toContain("15 minute");
+    expect(later.body.next).toContain("START");
     expect(await prisma.escalation.count({ where: { lead: { phone: "+919812340004" } } })).toBe(0);
+
+    // "START" opens the lead again: the same answers now reach a rep.
+    expect(await detectBuyerTaps(new Date(), async () => [{ phone: "919812340004", manual: false, messages: [{ role: "user", content: "START", at: new Date() }] }])).toBe(1);
+    expect(await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340004" } })).toMatchObject({ stage: "CONTACTED", tier: null });
+    const again = await save({ ...HOT, phone: "9812340004" });
+    expect(again.body).toMatchObject({ tier: "HOT", stage: "VISIT_BOOKED" });
+    await drain();
+    expect(await prisma.escalation.count({ where: { lead: { phone: "+919812340004" } } })).toBe(1);
   });
 
   it("bad payloads: 400 without a phone, 422 for a junk number", async () => {
@@ -344,6 +359,24 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
     expect(await prisma.event.count({ where: { type: { startsWith: "call." } } })).toBe(0);
     const timeout = await prisma.event.findFirstOrThrow({ where: { type: "escalation.timeout" } });
     expect(timeout.payload).toMatchObject({ backupSkipped: "closed" });
+  });
+
+  it("call queue: one row per buyer, gone once anyone called, and gone after STOP", async () => {
+    const queue = async () => (await request(app).get("/api/escalations").set(SERVER)).body.escalations as { id: string; rep: { isBackup: boolean } }[];
+    await save(HOT);
+    await drain();
+    await escalateDue(new Date(Date.now() + 16 * 60_000)); // Asha's card timed out, the backup has it
+    const rows = await queue();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.rep.isBackup).toBe(true);
+    await request(app).post(`/api/escalations/${rows[0]!.id}/ack`).set(SERVER);
+    expect(await queue()).toHaveLength(0);
+
+    await save({ ...HOT, phone: "9812340055" });
+    await drain();
+    expect(await queue()).toHaveLength(1);
+    await save({ phone: "9812340055", notes: "STOP" });
+    expect(await queue()).toHaveLength(0);
   });
 
   it("no rep acks at night: the call offer waits for 9 am, and is dropped if a rep calls first", async () => {

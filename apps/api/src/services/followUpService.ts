@@ -108,7 +108,7 @@ export function agentDateHints(slotText: string | null | undefined, now = new Da
  */
 export function parseVisitSlot(text: string | null | undefined, now = new Date()): Date | null {
   if (!text) return null;
-  const t = /[ऀ-ॿ]/.test(text) ? romanizeHindi(text).trim() : text.trim();
+  const t = plainDay(/[ऀ-ॿ]/.test(text) ? romanizeHindi(text).trim() : text.trim());
   const iso = /^(\d{4})-(\d{2})-(\d{2})(.*)$/.exec(t);
   if (iso) {
     // An explicit offset ("…T11:00:00+05:30", "…Z") is taken as given. Anything else is IST, never the
@@ -136,10 +136,71 @@ export function parseVisitSlot(text: string | null | undefined, now = new Date()
   const { hour, minute } = time ?? { hour: 11, minute: 0 }; // no time given: the demo's default visit hour
 
   const at = (year: number) => new Date(Date.UTC(year, month, day, hour, minute) - IST_OFFSET_MIN * 60_000);
+  if (new Date(Date.UTC(2028, month, day)).getUTCMonth() !== month) return null; // "31 Feb"
   if (date[3]) return at(Number(date[3]));
   const thisYear = at(now.getUTCFullYear());
   // "21 Dec" said on 14 Dec is this year; "5 Jan" said on 14 Dec is next year. A day in the past by more than a day rolls over.
-  return thisYear.getTime() < now.getTime() - 86_400_000 ? at(now.getUTCFullYear() + 1) : thisYear;
+  if (thisYear.getTime() >= now.getTime() - 86_400_000) return thisYear;
+  // "5 Dec" said on 19 Dec is a slip, not a visit a year from now.
+  const nextYear = at(now.getUTCFullYear() + 1);
+  return nextYear.getTime() - now.getTime() > FAR_DAYS * 86_400_000 ? null : nextYear;
+}
+
+const FAR_DAYS = 120;
+
+const HINDI_DAYS: [RegExp, string][] = [
+  [/\b(?:ravi[vw]aa?r|itwaa?r)\b/i, "Sunday"],
+  [/\bsom[vw]aa?r\b/i, "Monday"],
+  [/\bmangal[vw]aa?r\b/i, "Tuesday"],
+  [/\bbudh[vw]aa?r\b/i, "Wednesday"],
+  [/\bguru[vw]aa?r\b/i, "Thursday"],
+  [/\bshukra[vw]aa?r\b/i, "Friday"],
+  [/\bshani[vw]aa?r\b/i, "Saturday"],
+];
+
+/** "Ravivar 11 baje" → "Sunday 11 baje", "20/12 4pm" → "20 Dec 4pm" (day first, as written in India). */
+function plainDay(text: string): string {
+  let t = text;
+  for (const [re, day] of HINDI_DAYS) t = t.replace(re, day);
+  return t.replace(/(?<![\d/])(\d{1,2})\/(\d{1,2})(?:\/(20\d{2}|\d{2}))?(?![\d/])/, (all, d: string, m: string, y?: string) => {
+    const month = MONTHS[Number(m) - 1];
+    return month ? `${d} ${month}${y ? ` ${y.length === 2 ? `20${y}` : y}` : ""}` : all;
+  });
+}
+
+/**
+ * "kal 4 baje" → "Sun 20 Dec, 4pm" for the rep's card and the dashboard: read a day later, "kal" is the wrong day.
+ * A slot that already names its date, or has no clear time, stays as the buyer said it.
+ */
+export function datedSlot(text: string, at: Date | null): string {
+  if (!at || /\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(text)) return text;
+  const d = new Date(at.getTime() + IST_OFFSET_MIN * 60_000);
+  const month = MONTHS[d.getUTCMonth()]!;
+  const minute = d.getUTCMinutes();
+  const hour = `${d.getUTCHours() % 12 || 12}${minute ? `:${String(minute).padStart(2, "0")}` : ""}${d.getUTCHours() < 12 ? "am" : "pm"}`;
+  return `${DAYS[d.getUTCDay()]!.slice(0, 3)} ${d.getUTCDate()} ${month[0]!.toUpperCase()}${month.slice(1)}, ${hour}`;
+}
+
+/** The site shows people round in the day. A little wider than the slots we offer, so "10am" or "6:30pm" still works. */
+const OPEN_HOUR = 9;
+const CLOSE_HOUR = 20;
+
+/**
+ * Why this slot can't be booked: "past" (gone, or no such date) or "closed" (the site is shut then).
+ * Null = fine, or a slot without a clear time ("Sunday"), which the rep settles on the call.
+ */
+export function slotProblem(text: string, now = new Date()): "past" | "closed" | null {
+  const at = parseVisitSlot(text, now);
+  if (at) {
+    if (at.getTime() <= now.getTime()) return "past";
+    const hour = new Date(at.getTime() + IST_OFFSET_MIN * 60_000).getUTCHours();
+    return hour < OPEN_HOUR || hour >= CLOSE_HOUR ? "closed" : null;
+  }
+  const t = plainDay(romanizeHindi(text));
+  if (/\b(?:aaj|today)\b/i.test(t) && visitTime(t)) return "past"; // "aaj 11am" said at 4 pm
+  // A full date that could not be read as a coming day: "5 Dec" on 19 Dec, "31 Feb".
+  const date = /\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})\b/i.exec(t);
+  return date && MONTHS.indexOf(date[2]!.slice(0, 3).toLowerCase()) >= 0 ? "past" : null;
 }
 
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];

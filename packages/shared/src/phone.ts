@@ -10,7 +10,8 @@ export type PhoneResult =
  */
 export function normalizePhone(raw: string | number | null | undefined): PhoneResult {
   if (raw === null || raw === undefined) return { ok: false, reason: "empty" };
-  let input = String(raw).trim();
+  // "९८२२०११००४": typed on a Hindi keyboard, or from a Hindi sheet.
+  let input = String(raw).replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x966)).trim();
   if (input === "") return { ok: false, reason: "empty" };
 
   // Excel often stores numbers as floats ("9876543210.0") or strips the "+".

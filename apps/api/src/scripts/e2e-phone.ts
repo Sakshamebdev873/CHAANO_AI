@@ -1,6 +1,7 @@
 // Usage: pnpm --filter @chhaano/api exec tsx src/scripts/e2e-phone.ts <phone>
 // End-to-end check on one real number against the running API (localhost:PORT) and live Kipps.
 // Sends no WhatsApp and places no call: intake -> Kipps Contact -> duplicate -> qualification -> escalation.
+import { weekendSlots } from "../services/familyService.js";
 import { env } from "../env.js";
 
 const phone = process.argv[2];
@@ -69,7 +70,7 @@ const qual = await call(
     purpose: "self use",
     loan_status: "loan pre-approved",
     decision_maker: "khud",
-    visit_slot: "Sat 20 Dec, 11am",
+    visit_slot: weekendSlots()[0],
     answers: 6,
   },
   { "x-chhaano-secret": env.HOOK_SECRET ?? "" },

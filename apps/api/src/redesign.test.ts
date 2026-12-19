@@ -3,6 +3,7 @@ import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
 import { drain } from "./lib/background.js";
+import { weekendSlots } from "./services/familyService.js";
 import { prisma } from "./lib/prisma.js";
 import { ackToken } from "./services/escalationService.js";
 import { forgetEscalationMinutes } from "./services/workspaceSettings.js";
@@ -17,7 +18,7 @@ async function hotSave(phone: string) {
   const res = await request(app)
     .post("/hooks/kipps/qualification")
     .set(HOOK)
-    .send({ phone, name: "Rahul", budget: "90 lakh", bhk: "3BHK", locality: "Wakad", timeline: "2 mahine", loan_status: "pre-approved", decision_maker: "khud", visit_slot: "Sat 21 Dec, 11am", lead_status: "Hot", lead_score: 84 });
+    .send({ phone, name: "Rahul", budget: "90 lakh", bhk: "3BHK", locality: "Wakad", timeline: "2 mahine", loan_status: "pre-approved", decision_maker: "khud", visit_slot: weekendSlots()[0], lead_status: "Hot", lead_score: 84 });
   await drain();
   expect(res.status).toBe(200);
   return prisma.escalation.findFirstOrThrow({ where: { lead: { phone: `+91${phone}` } }, orderBy: { createdAt: "desc" } });

@@ -40,16 +40,16 @@ export function familyUrl(leadId: string): string | undefined {
 }
 
 /**
- * The two slots the family page offers: the coming Saturday and Sunday at 11am IST, written the way the agent
- * writes slots ("Sat 19 Dec, 11am") so parseVisitSlot reads them. On a Saturday, next week's weekend.
+ * The two slots the family page offers: the next two weekend days after today, at 11am IST, written the way the
+ * agent writes slots ("Sat 19 Dec, 11am") so parseVisitSlot reads them. On a Saturday: tomorrow and next Saturday.
  */
 export function weekendSlots(now = new Date()): [string, string] {
   const ist = new Date(now.getTime() + IST_OFFSET_MS);
   const toSat = (6 - ist.getUTCDay() + 7) % 7 || 7;
   const fmt = (d: Date, day: string) => `${day} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}, 11am`;
   const sat = new Date(ist.getTime() + toSat * DAY_MS);
-  const sun = new Date(sat.getTime() + DAY_MS);
-  return [fmt(sat, "Sat"), fmt(sun, "Sun")];
+  if (toSat === 7) return [fmt(new Date(ist.getTime() + DAY_MS), "Sun"), fmt(sat, "Sat")];
+  return [fmt(sat, "Sat"), fmt(new Date(sat.getTime() + DAY_MS), "Sun")];
 }
 
 /** The exact message Riya sends the buyer to forward. Facts match the Kipps knowledge base (15 Dec). */

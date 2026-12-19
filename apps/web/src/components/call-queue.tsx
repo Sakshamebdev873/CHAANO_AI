@@ -54,6 +54,13 @@ export function CallQueue() {
                         <Link href={`/dashboard/leads/${e.lead.id}`} className="row-link">
                           {e.lead.firstName ?? "No name"}
                         </Link>
+                        {/* On a phone the last column is off screen, and calling is what the rep opened this for. */}
+                        <span className="mt-1.5 flex gap-1.5 sm:hidden">
+                          <a href={`tel:${e.lead.phone}`} className="dash-btn dash-btn-sm dash-btn-pri">
+                            Call
+                          </a>
+                          <MarkCalledButton escalationId={e.id} onDone={esc.reload} className="dash-btn dash-btn-sm" />
+                        </span>
                       </td>
                       <td className="nw font-mono text-[12.5px] text-soft">{formatPhone(e.lead.phone)}</td>
                       <td className="soft max-w-[34ch]">{e.lead.whyHot ?? ""}</td>
@@ -69,7 +76,7 @@ export function CallQueue() {
                         </span>
                       </td>
                       <td className="r">
-                        <span className="inline-flex gap-1.5">
+                        <span className="hidden gap-1.5 sm:inline-flex">
                           <a href={`tel:${e.lead.phone}`} className="dash-btn dash-btn-sm dash-btn-pri">
                             Call
                           </a>

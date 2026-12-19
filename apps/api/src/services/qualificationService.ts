@@ -29,7 +29,7 @@ import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { recordConsent } from "./consentService.js";
 import { openEscalation } from "./escalationService.js";
-import { afterQualification, objectionSaved, parseVisitSlot, rescheduleOpen } from "./followUpService.js";
+import { afterQualification, objectionSaved, datedSlot, parseVisitSlot, rescheduleOpen, slotProblem } from "./followUpService.js";
 import { refreshKippsContact } from "./kippsSync.js";
 
 export interface SaveResult {
@@ -46,6 +46,8 @@ export interface SaveResult {
   visitAt?: Date;
   /** This save booked or moved the visit (not the same slot sent again). */
   newBooking: boolean;
+  /** The slot in this save was refused: gone already, or the site is closed then. */
+  badSlot?: "past" | "closed";
   /** Where a moved visit was before: the calendar invite for that time has to move too. */
   movedFrom?: Date;
   /** Already HOT before this save: the "expert 15 minute mein call karenge" promise was made then. */
@@ -186,8 +188,12 @@ async function scoreAndPersist(
   const decisionMaker = familyAnswered ? FAMILY_DECISION : (q.decision_maker ?? lead.decisionMaker ?? undefined);
 
   // A slot booked in an earlier save still counts: a later save without it must not drop the visit.
-  const visitText = q.visit_slot ?? lead.visitSlotText ?? undefined;
-  const booking = await bookingFrom(q.visit_slot, lead);
+  // After a STOP nothing is booked (see STOPPED_EARLIER in hooks.ts); once they write START the slot is read again.
+  const asked = lead.stage === "OPTOUT" ? null : await bookingFrom(q.visit_slot, lead);
+  // A time that has gone, or 3 am: no booking, and the agent is told to ask for another one.
+  const badSlot = asked && q.visit_slot ? slotProblem(q.visit_slot) : null;
+  const booking = badSlot ? null : asked;
+  const visitText = booking?.text ?? lead.visitSlotText ?? undefined;
   // Same for the other answers: the agent saves twice per chat, and the second save often carries only
   // what changed ("payment plan bhejo"). Without these a WARM lead fell to COLD and lost its nurture.
   const known = {
@@ -309,7 +315,7 @@ async function scoreAndPersist(
   const said = loan && (q.monthly_income || q.existing_emi || q.savings) ? { loanCheck: loanCheckText(loan.check) } : {};
   const sheet = q.wants_cost_sheet ? costSheet(q.bhk ?? lead.bhk) : null;
   if (sheet) Object.assign(said, { costSheet: costSheetText(sheet, env.PROJECT_RERA, env.PROJECT_POSSESSION) });
-  return { result: { leadId: lead.id, created, ...shown, stage, kippsTier: theirs, visitBooked: Boolean(visitText), visitAt: (booking ? booking.at : lead.visitSlot) ?? undefined, newBooking: Boolean(booking), movedFrom: (booking?.at && lead.visitSlot && lead.visitSlot > new Date() && lead.visitSlot.getTime() !== booking.at.getTime() && lead.visitSlot) || undefined, wasHot: lead.tier === "HOT", ...noted, ...said }, persisted };
+  return { result: { leadId: lead.id, created, ...shown, stage, kippsTier: theirs, visitBooked: Boolean(visitText), visitAt: (booking ? booking.at : lead.visitSlot) ?? undefined, newBooking: Boolean(booking), movedFrom: (booking?.at && lead.visitSlot && lead.visitSlot > new Date() && lead.visitSlot.getTime() !== booking.at.getTime() && lead.visitSlot) || undefined, wasHot: lead.tier === "HOT", ...(badSlot ? { badSlot } : {}), ...noted, ...said }, persisted };
 }
 
 /**
@@ -321,13 +327,17 @@ async function scoreAndPersist(
 async function bookingFrom(text: string | undefined, lead: Lead): Promise<{ text: string; at: Date | null } | null> {
   if (!text) return null;
   const at = parseVisitSlot(text);
-  if (!lead.visitSlotText) return { text, at };
-  const sameWords = questionKey(text) === questionKey(lead.visitSlotText);
+  const booking = { text: datedSlot(text, at), at };
+  if (!lead.visitSlotText) return booking;
+  // The lead keeps the date ("Sun 20 Dec, 4pm"), the saves keep the words: "kal 4 baje" sent again tomorrow is this visit.
+  const saves = await prisma.qualification.findMany({ where: { leadId: lead.id }, orderBy: { createdAt: "desc" }, take: 20, select: { fields: true } });
+  const lastWords = saves.map((s) => (s.fields as { visit_slot?: unknown } | null)?.visit_slot).find((w): w is string => typeof w === "string");
+  const sameWords = [lead.visitSlotText, lastWords].some((w) => w && questionKey(w) === questionKey(text));
   // "Sat 4pm" for a visit that was last Saturday 4 pm now parses to the next one: still that visit, unless they say "next".
   const weeks = at && lead.visitSlot ? (at.getTime() - lead.visitSlot.getTime()) / (7 * 86_400_000) : NaN;
   const sameTime = weeks === 0 || (Number.isInteger(weeks) && !/\b(next|agle|agla|agli)\b|\d{4}|\b\d{1,2}(st|nd|rd|th)?\s+[a-z]{3}/i.test(text));
-  if (!sameWords && !sameTime) return { text, at };
-  return (await rescheduleOpen(lead.id)) ? { text, at } : null;
+  if (!sameWords && !sameTime) return booking;
+  return (await rescheduleOpen(lead.id)) ? booking : null;
 }
 
 /**
@@ -352,7 +362,7 @@ export function loanPrice(budget: string | null | undefined, bhk: string | null 
 }
 
 /** False when this lead already has the same open question (the agent often repeats a save). */
-async function isNewOpenQuestion(leadId: string, question: string): Promise<boolean> {
+export async function isNewOpenQuestion(leadId: string, question: string): Promise<boolean> {
   const key = questionKey(question);
   const earlier = await prisma.event.findMany({ where: { leadId, type: "qual.open_question" }, select: { payload: true }, take: 50 });
   return !earlier.some((e) => questionKey(String((e.payload as { question?: unknown } | null)?.question ?? "")) === key);

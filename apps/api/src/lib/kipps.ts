@@ -484,6 +484,26 @@ export const kipps = {
     return last;
   },
 
+  /** The last messages (about 10) of one buyer's chat as plain text, oldest first. For the Rep Coach. */
+  chatText: async (phone: string): Promise<{ role: string; text: string }[]> => {
+    const agentId = env.KIPPS_WHATSAPP_AGENT_ID;
+    if (!agentId) throw new KippsError("KIPPS_WHATSAPP_AGENT_ID is not set");
+    const last10 = digits(phone).slice(-10);
+    const url = new URL(api("/integrations/whatsapp-conversation-by-number/"));
+    url.searchParams.set("agent", agentId);
+    url.searchParams.set("search", last10);
+    const res = await request<{ results?: Array<{ phone_number?: string; messages?: Array<Record<string, unknown>> }> }>(url.toString());
+    return (res?.results ?? [])
+      .filter((c) => digits(String(c.phone_number ?? "")).endsWith(last10))
+      .flatMap((c) => c.messages ?? [])
+      .flatMap((m) => {
+        const at = kippsTime(m.created_at);
+        return at && typeof m.content === "string" && m.content.trim() ? [{ role: String(m.role ?? ""), text: m.content.trim().slice(0, 600), at }] : [];
+      })
+      .sort((a, b) => a.at.getTime() - b.at.getTime())
+      .map(({ role, text }) => ({ role, text }));
+  },
+
   /**
    * Every chat on our WhatsApp agent with its last messages, newest chats first. One page holds many chats;
    * we stop after maxPages so a big inbox cannot make a worker tick slow.

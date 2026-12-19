@@ -45,7 +45,7 @@ function remap(rows: RawRow[], headers: string[]): RawRow[] {
     .map((row) => {
       const out: RawRow = {};
       for (const [header, field] of headerMap) {
-        const v = row[header];
+        const v = row[header]?.replaceAll("\0", ""); // a UTF-16 file read as UTF-8, or a stray NUL: Postgres refuses it
         if (v !== undefined && v !== "") out[field] = v;
       }
       return out;
@@ -54,7 +54,14 @@ function remap(rows: RawRow[], headers: string[]): RawRow[] {
 }
 
 function parseCsvBuffer(buffer: Buffer): RawRow[] {
-  const rows = parseCsv(buffer, { columns: true, bom: true, skip_empty_lines: true, trim: true, relax_column_count: true }) as RawRow[];
+  let rows: RawRow[];
+  try {
+    rows = parseCsv(buffer, { columns: true, bom: true, skip_empty_lines: true, trim: true, relax_column_count: true, relax_quotes: true }) as RawRow[];
+  } catch (err) {
+    // An open quote or the like: say which line, not "internal error".
+    const at = (err as { lines?: number }).lines;
+    throw new UploadError(`This CSV could not be read${at ? ` (problem near line ${at})` : ""}. Open it in Excel, save it again as CSV and retry.`);
+  }
   return remap(rows, rows.length ? Object.keys(rows[0] as RawRow) : []);
 }
 
@@ -63,12 +70,17 @@ function cellText(cell: ExcelJS.Cell): string {
   if (v === null || v === undefined) return "";
   // Phones stored as numbers: avoid "9.81234e9" by printing the integer.
   if (typeof v === "number") return Number.isInteger(v) ? v.toFixed(0) : String(v);
+  if (v instanceof Date) return v.toISOString().slice(0, 10); // not "Sat Dec 19 2026 17:49:10 GMT+0530 (India Standard Time)"
   return cell.text.trim();
 }
 
 async function parseXlsxBuffer(buffer: Buffer): Promise<RawRow[]> {
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+  try {
+    await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+  } catch {
+    throw new UploadError("This file could not be opened as an Excel sheet. Save it again as .xlsx or .csv and retry.");
+  }
   const sheet = workbook.worksheets[0];
   if (!sheet) throw new UploadError("The workbook has no sheets");
 
