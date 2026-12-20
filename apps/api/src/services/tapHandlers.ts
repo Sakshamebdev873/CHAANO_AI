@@ -6,6 +6,7 @@ import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { recordConsent } from "./consentService.js";
 import { sendArrivedNotice } from "./escalationService.js";
+import { refreshKippsContact } from "./kippsSync.js";
 import { callOnRequest, openFeedbackCard, optOut, pauseVisit, planFeedbackCard } from "./followUpService.js";
 
 const FEEDBACK: Partial<Record<BuyerTap, "good" | "ok" | "bad">> = { feedback_good: "good", feedback_ok: "ok", feedback_bad: "bad" };
@@ -71,7 +72,11 @@ export async function handleTap(lead: Lead, tap: BuyerTap, at: Date): Promise<vo
     case "start": {
       // Only after a STOP. The next save scores the lead afresh, so a buyer who came back can reach a rep again.
       const back = await prisma.lead.updateMany({ where: { id: lead.id, stage: "OPTOUT" }, data: { stage: "CONTACTED", tier: null, leadScore: null, whyHot: null, followUpOptIn: null } });
-      if (back.count > 0) await recordConsent(lead.id, "optin_again", "whatsapp_start", { at: iso });
+      if (back.count > 0) {
+        await recordConsent(lead.id, "optin_again", "whatsapp_start", { at: iso });
+        // Kipps still says "Said STOP: do not message or call".
+        refreshKippsContact(lead.id, [], "Wrote START again: may be contacted");
+      }
       return;
     }
     default:
@@ -85,11 +90,11 @@ const RESTART_CHECK_MS = 2_500;
 /**
  * "START" comes with Riya's save seconds later, before the worker's next look at the chats. On 20 Dec that save
  * was refused as "said STOP", yet Riya told the buyer the visit was noted and never saved it again.
- * So a save for an opted-out buyer first checks whether their newest message is START.
+ * So a save for an opted-out buyer first checks whether they have written START since the STOP.
  */
 export async function reopenIfRestarted(
   phone: string,
-  restartAt: ((phone: string) => Promise<Date | null>) | undefined = env.KIPPS_WHATSAPP_AGENT_ID && kipps.isConfigured() ? kipps.buyerRestartAt : undefined,
+  restartAt: ((phone: string, stoppedAt?: Date) => Promise<Date | null>) | undefined = env.KIPPS_WHATSAPP_AGENT_ID && kipps.isConfigured() ? kipps.buyerRestartAt : undefined,
 ): Promise<boolean> {
   const p = normalizePhone(phone);
   if (!p.ok || !restartAt) return false;
@@ -97,7 +102,9 @@ export async function reopenIfRestarted(
   if (!lead || lead.stage !== "OPTOUT" || lead.isSimulated) return false;
   let timer: NodeJS.Timeout | undefined;
   try {
-    const at = await Promise.race([restartAt(lead.phone), new Promise<null>((r) => (timer = setTimeout(() => r(null), RESTART_CHECK_MS)))]);
+    const stop = await prisma.event.findFirst({ where: { leadId: lead.id, type: "lead.optout" }, orderBy: { createdAt: "desc" }, select: { payload: true } });
+    const stopped = new Date(String((stop?.payload as { at?: unknown } | null)?.at ?? ""));
+    const at = await Promise.race([restartAt(lead.phone, Number.isNaN(stopped.getTime()) ? undefined : stopped), new Promise<null>((r) => (timer = setTimeout(() => r(null), RESTART_CHECK_MS)))]);
     if (!at) return false;
     await handleTap(lead, "start", at);
     return true;

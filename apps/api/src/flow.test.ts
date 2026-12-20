@@ -262,6 +262,56 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
     expect((await lead()).escalations).toHaveLength(3);
   });
 
+  it("a slot refused once is booked when the buyer asks for it again", async () => {
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    const slot = async () => (await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340018" } })).visitSlot?.toISOString().slice(0, 10);
+    await save({ ...HOT, phone: "9812340018", visit_slot: `${day(8)} 16:00` });
+    await drain();
+    await save({ phone: "9812340018", notes: "STOP" });
+    const refused = await save({ ...HOT, phone: "9812340018", visit_slot: `${day(6)} 16:00` });
+    expect(refused.body.stage).toBe("OPTOUT");
+    expect(await reopenIfRestarted("9812340018", async () => new Date())).toBe(true);
+    await save({ ...HOT, phone: "9812340018", visit_slot: `${day(6)} 16:00` });
+    await drain();
+    expect(await slot()).toBe(day(6));
+
+    // A time the site is closed, said twice: refused twice, never "already booked".
+    for (const _ of [1, 2]) expect((await save({ phone: "9812340018", visit_slot: `${day(7)} 03:00` })).body.next).toContain("visit NOT booked");
+    expect(await slot()).toBe(day(6));
+  });
+
+  it("Riya's own optout save is on the consent log", async () => {
+    await save({ phone: "9812340019", notes: "STOP" });
+    await drain();
+    expect(await prisma.consentRecord.count({ where: { kind: "optout", lead: { phone: "+919812340019" } } })).toBe(1);
+    expect(await prisma.event.count({ where: { type: "lead.optout", lead: { phone: "+919812340019" } } })).toBe(1);
+  });
+
+  it("START counts only after the STOP that closed the lead", async () => {
+    await save({ phone: "9812340020", notes: "STOP" });
+    await drain();
+    let since: Date | undefined;
+    await reopenIfRestarted("9812340020", async (_phone, after) => ((since = after), null));
+    expect(Date.now() - since!.getTime()).toBeLessThan(60_000);
+  });
+
+  it("asking the price of a 4 BHK we don't have does not change what the buyer wants", async () => {
+    await save({ phone: "9812340021", bhk: "3 BHK", budget: "1 Cr" });
+    await save({ phone: "9812340021", bhk: "4 BHK", wants_cost_sheet: true });
+    const bhk = async () => (await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340021" } })).bhk;
+    expect(await bhk()).toBe("3 BHK");
+    await save({ phone: "9812340021", bhk: "2 BHK" });
+    expect(await bhk()).toBe("2 BHK");
+  });
+
+  it("a timeline we can't read does not wipe the one the buyer gave", async () => {
+    await save({ ...HOT, phone: "9812340022", timeline: "2 months" });
+    const before = (await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340022" } })).leadScore;
+    const res = await save({ phone: "9812340022", timeline: "not specified", loan_status: "not shared" });
+    expect(res.body.score).toBe(before);
+    expect((await save({ phone: "9812340022", timeline: "bas price dekh raha hoon" })).body.score).toBeLessThan(before!);
+  });
+
   it("a zero salary is an answer: the income saved earlier is not used", async () => {
     await save({ phone: "9812340015", budget: "1 Cr", monthly_income: "1.5 lakh", savings: "20 lakh" });
     const res = await save({ phone: "9812340015", monthly_income: "0" });

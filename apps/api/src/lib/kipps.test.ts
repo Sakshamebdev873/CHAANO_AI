@@ -208,6 +208,19 @@ describe("STOP on WhatsApp", () => {
     expect(await mod.kipps.buyerRestartAt("+919812345678")).toBeNull();
   });
 
+  it("buyerRestartAt: with the time of the STOP, a START followed by another message counts too", async () => {
+    const chat = (msgs: Array<[string, string]>) => ({
+      json: { results: [{ phone_number: "919812345678", messages: msgs.map(([content, created_at]) => ({ role: "user", content, created_at })) }] },
+    });
+    const stop = new Date("2026-12-20T14:20:10Z");
+    mockFetch(chat([["STOP", "2026-12-20T14:20:10"], ["START", "2026-12-20T14:21:00"], ["Visit Saturday 4pm kar do", "2026-12-20T14:21:30"]]));
+    expect((await mod.kipps.buyerRestartAt("+919812345678", stop))?.toISOString()).toBe("2026-12-20T14:21:00.000Z");
+    mockFetch(chat([["START", "2026-12-20T14:00:00"], ["Visit Saturday 4pm kar do", "2026-12-20T14:21:30"]]));
+    expect(await mod.kipps.buyerRestartAt("+919812345678", stop)).toBeNull();
+    mockFetch(chat([["START", "2026-12-20T14:21:00"], ["msg mat karo", "2026-12-20T14:21:30"]]));
+    expect(await mod.kipps.buyerRestartAt("+919812345678", stop)).toBeNull();
+  });
+
   it("buyerStopAt: null when the buyer never said STOP", async () => {
     mockFetch({ json: { results: [{ phone_number: "919812345678", messages: [{ role: "user", content: "Haan, details bhejo", created_at: "2026-12-15T15:37:37" }] }] } });
     expect(await mod.kipps.buyerStopAt("+919812345678")).toBeNull();

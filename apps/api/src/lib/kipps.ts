@@ -549,11 +549,17 @@ export const kipps = {
     return last && started && started > last ? null : last;
   },
 
-  /** When the buyer's newest message is a START, its time, else null. Only the newest: an older one may be from before the STOP. */
-  buyerRestartAt: async (phone: string): Promise<Date | null> => {
-    let last: { content: unknown; at: Date } | null = null;
-    for (const m of await buyerMessages(phone)) if (!last || m.at > last.at) last = m;
-    return last && isStartMessage(last.content) ? last.at : null;
+  /**
+   * The time of the START that lifts a STOP, or null. `stoppedAt`: when the lead was closed. A START after it counts
+   * even if they have written more since. Without it only the newest message counts: an older START may be from before the STOP.
+   */
+  buyerRestartAt: async (phone: string, stoppedAt?: Date): Promise<Date | null> => {
+    const msgs = (await buyerMessages(phone)).sort((a, b) => b.at.getTime() - a.at.getTime());
+    for (const m of stoppedAt ? msgs.filter((x) => x.at > stoppedAt) : msgs.slice(0, 1)) {
+      if (isStopMessage(m.content)) return null;
+      if (isStartMessage(m.content)) return m.at;
+    }
+    return null;
   },
 
   /**

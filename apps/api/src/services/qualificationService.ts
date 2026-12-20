@@ -17,6 +17,7 @@ import {
   type ScoreResult,
   type Tier,
   normalizePhone,
+  parseFinancing,
   parseTimeline,
   questionKey,
   scoreLead,
@@ -175,14 +176,19 @@ export async function saveQualification(
   }
 }
 
+/** One flat size, and the project has none of it. */
+const onlyAsked = (bhk: string | null | undefined) => Boolean(bhk && /^\D*\d\D*$/.test(bhk) && !unitFor(bhk));
+
 async function scoreAndPersist(
-  q: QualificationPayload,
+  input: QualificationPayload,
   raw: unknown,
   e164: string,
   release: (work: Promise<unknown>) => void,
   source: Extract<QualSource, "KIPPS_AGENT" | "FAMILY_PAGE">,
 ): Promise<{ result: SaveResult; persisted: Promise<void> }> {
-  const { lead, created } = await findOrCreateLead(e164, q);
+  const { lead, created } = await findOrCreateLead(e164, input);
+  // "4 BHK ka price?" from a 3 BHK buyer is a question about a flat we don't have, not a new wish.
+  const q = lead.bhk && onlyAsked(input.bhk) ? { ...input, bhk: undefined } : input;
 
   // Once the family has answered on the family page, a later chat line ("wife se puchna hai") can't undo it.
   const familyAnswered = lead.decisionMaker === FAMILY_DECISION;
@@ -197,9 +203,12 @@ async function scoreAndPersist(
   const visitText = booking?.text ?? lead.visitSlotText ?? undefined;
   // Same for the other answers: the agent saves twice per chat, and the second save often carries only
   // what changed ("payment plan bhejo"). Without these a WARM lead fell to COLD and lost its nurture.
+  // An answer we can't read ("not specified", "abhi") is no answer: on 20 Dec one took a buyer from 83 to 65.
+  const timelineSaid = parseTimeline(q.timeline) !== undefined ? q.timeline : undefined;
+  const loanSaid = [undefined, "unknown"].includes(parseFinancing(q.loan_status)) ? undefined : q.loan_status;
   const known = {
-    timeline: q.timeline ?? (lead.timelineMonths != null ? `${lead.timelineMonths} months` : undefined),
-    loan_status: q.loan_status ?? lead.loanStatus ?? undefined,
+    timeline: timelineSaid ?? (lead.timelineMonths != null ? `${lead.timelineMonths} months` : q.timeline),
+    loan_status: loanSaid ?? lead.loanStatus ?? q.loan_status ?? undefined,
     decision_maker: decisionMaker,
     purpose: q.purpose ?? lead.purpose ?? undefined,
   };
@@ -226,7 +235,7 @@ async function scoreAndPersist(
     ...(q.bhk ? { bhk: q.bhk } : {}),
     ...(q.locality ? { location: q.locality } : {}),
     ...(typeof timeline === "number" ? { timelineMonths: Math.round(timeline) } : {}),
-    ...(q.loan_status ? { loanStatus: q.loan_status } : {}),
+    ...(loanSaid || (q.loan_status && !lead.loanStatus) ? { loanStatus: q.loan_status } : {}),
     ...(q.purpose ? { purpose: q.purpose } : {}),
     ...(q.decision_maker && !familyAnswered ? { decisionMaker: q.decision_maker } : {}),
     ...(booking
@@ -297,6 +306,12 @@ async function scoreAndPersist(
     return updated;
   })();
   const persisted = written.then(async (updated) => {
+    if (stage === "OPTOUT" && lead.stage !== "OPTOUT") {
+      // Riya saved the STOP before the worker read it from the chat: the same log entries either way.
+      const at = new Date().toISOString();
+      await prisma.event.create({ data: { leadId: lead.id, type: "lead.optout", payload: { source: "agent_save", at } } });
+      await recordConsent(lead.id, "optout", "whatsapp_stop", { at });
+    }
     if (result.tier === "HOT" && stage !== "OPTOUT") await openEscalation(lead.id, { routine: lead.tier === "HOT" && !booking, news: lead.tier !== "HOT" || Boolean(booking) });
     await afterQualification(lead, updated).catch((err) => logger.error({ err, leadId: lead.id }, "follow-up planning failed"));
     // "Pasand nahi aayi" → Riya asked why → this save carries it: the rep's card goes now, with the objection.
@@ -314,7 +329,7 @@ async function scoreAndPersist(
     : { tier: result.tier, score: result.score, whyHot: why };
   const noted = q.open_question ? { openQuestion: openQuestion ? ("noted" as const) : ("already_noted" as const) } : {};
   const said = loan && (q.monthly_income || q.existing_emi || q.savings) ? { loanCheck: loanCheckText(loan.check) } : {};
-  const sheet = q.wants_cost_sheet ? costSheet(q.bhk ?? lead.bhk) : null;
+  const sheet = q.wants_cost_sheet ? costSheet(input.bhk ?? lead.bhk) : null;
   if (sheet) Object.assign(said, { costSheet: costSheetText(sheet, env.PROJECT_RERA, env.PROJECT_POSSESSION) });
   return { result: { leadId: lead.id, created, ...shown, stage, kippsTier: theirs, visitBooked: Boolean(visitText), visitAt: (booking ? booking.at : lead.visitSlot) ?? undefined, newBooking: Boolean(booking), movedFrom: (booking?.at && lead.visitSlot && lead.visitSlot > new Date() && lead.visitSlot.getTime() !== booking.at.getTime() && lead.visitSlot) || undefined, wasHot: lead.tier === "HOT", ...(badSlot ? { badSlot } : {}), ...noted, ...said }, persisted };
 }
@@ -331,9 +346,17 @@ async function bookingFrom(text: string | undefined, lead: Lead): Promise<{ text
   const booking = { text: datedSlot(text, at), at };
   if (!lead.visitSlotText) return booking;
   // The lead keeps the date ("Sun 20 Dec, 4pm"), the saves keep the words: "kal 4 baje" sent again tomorrow is this visit.
-  const saves = await prisma.qualification.findMany({ where: { leadId: lead.id }, orderBy: { createdAt: "desc" }, take: 20, select: { fields: true } });
-  const lastWords = saves.map((s) => (s.fields as { visit_slot?: unknown } | null)?.visit_slot).find((w): w is string => typeof w === "string");
-  const sameWords = [lead.visitSlotText, lastWords].some((w) => w && questionKey(w) === questionKey(text));
+  // Only words that meant this visit when they were saved: a save that was refused (after a STOP, or 3 am) keeps its
+  // words too, and on 20 Dec asking for that slot again was taken as "already booked" and never saved.
+  const saves = await prisma.qualification.findMany({ where: { leadId: lead.id }, orderBy: { createdAt: "desc" }, take: 50, select: { fields: true, createdAt: true } });
+  const key = questionKey(text);
+  const booked = lead.visitSlot?.getTime();
+  const sameWords =
+    (lead.visitSlotText && questionKey(lead.visitSlotText) === key) ||
+    saves.some((s) => {
+      const words = (s.fields as { visit_slot?: unknown } | null)?.visit_slot;
+      return typeof words === "string" && questionKey(words) === key && booked !== undefined && parseVisitSlot(words, s.createdAt)?.getTime() === booked;
+    });
   // "Sat 4pm" for a visit that was last Saturday 4 pm now parses to the next one: still that visit, unless they say "next".
   const weeks = at && lead.visitSlot ? (at.getTime() - lead.visitSlot.getTime()) / (7 * 86_400_000) : NaN;
   const sameTime = weeks === 0 || (Number.isInteger(weeks) && !/\b(next|agle|agla|agli)\b|\d{4}|\b\d{1,2}(st|nd|rd|th)?\s+[a-z]{3}/i.test(text));

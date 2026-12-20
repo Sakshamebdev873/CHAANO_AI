@@ -33,7 +33,7 @@ function skipReason(lead: Lead, allowClosed = false): SyncOutcome | undefined {
  *     this lead before, push the lead there too. That starts qualification, and it is the backup route for the
  *     contact when step 1 fails.
  */
-export async function syncLeadToKipps(leadId: string, opts: { contactDone?: boolean; contactOnly?: boolean; extraTags?: readonly string[] } = {}): Promise<SyncOutcome> {
+export async function syncLeadToKipps(leadId: string, opts: { contactDone?: boolean; contactOnly?: boolean; extraTags?: readonly string[]; /** Replaces why_hot while the lead has no score of its own. */ whyHot?: string } = {}): Promise<SyncOutcome> {
   const lead = await prisma.lead.findUnique({ where: { id: leadId } });
   if (!lead) return "skipped:missing";
 
@@ -49,6 +49,7 @@ export async function syncLeadToKipps(leadId: string, opts: { contactDone?: bool
 
   if (!opts.contactDone) {
     const body = toKippsContact(lead, opts.extraTags);
+    if (opts.whyHot && !lead.whyHot) body.custom_fields.why_hot = opts.whyHot;
     try {
       const result = await kipps.upsertContact(body, closedRefresh ? LIVE_TAGS : []);
       await prisma.event.create({ data: { leadId: lead.id, type: "kipps.upsert", payload: { request: { ...body }, result: { ...result } } } });
@@ -135,8 +136,8 @@ export function enqueueKippsSync(leadIds: string[]): void {
  * Refresh a lead's Kipps contact fields (score, tier, why_hot, tags) in the background. Never restarts the workflow.
  * extraTags: a tag our state does not keep, e.g. "human-handoff" when the agent hands the chat over.
  */
-export function refreshKippsContact(leadId: string, extraTags: readonly string[] = []): void {
-  track(syncLeadToKipps(leadId, { contactOnly: true, extraTags }), "kipps contact refresh");
+export function refreshKippsContact(leadId: string, extraTags: readonly string[] = [], whyHot?: string): void {
+  track(syncLeadToKipps(leadId, { contactOnly: true, extraTags, whyHot }), "kipps contact refresh");
 }
 
 /** A failed first sync is retried this many times, waiting RETRY_BASE_MS, then 2×, 4× after each failure. */
