@@ -11,6 +11,7 @@ import { ackToken, cardNotReceived, escalateDue } from "./services/escalationSer
 import { env } from "./env.js";
 import { sendDueFollowUps } from "./services/followUpService.js";
 import { weekendSlots } from "./services/familyService.js";
+import { reopenIfRestarted } from "./services/tapHandlers.js";
 import { detectBuyerTaps } from "./services/buyerTapWatch.js";
 import { detectHandoffs } from "./services/handoffWatch.js";
 import { detectRepAcks } from "./services/repAckWatch.js";
@@ -213,6 +214,26 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
     expect(again.body).toMatchObject({ tier: "HOT", stage: "VISIT_BOOKED" });
     await drain();
     expect(await prisma.escalation.count({ where: { lead: { phone: "+919812340004" } } })).toBe(1);
+  });
+
+  it("START is taken with the save that follows it, not a worker tick later", async () => {
+    await save({ phone: "9812340014", notes: "STOP" });
+    expect(await reopenIfRestarted("9812340014", async () => null)).toBe(false);
+    expect((await save({ ...HOT, phone: "9812340014" })).body.stage).toBe("OPTOUT");
+    expect(await reopenIfRestarted("9812340014", async () => { throw new Error("Kipps down"); })).toBe(false);
+    expect(await reopenIfRestarted("9812340014", async () => new Date())).toBe(true);
+    const again = await save({ ...HOT, phone: "9812340014" });
+    expect(again.body).toMatchObject({ tier: "HOT", stage: "VISIT_BOOKED" });
+    expect(await prisma.consentRecord.count({ where: { kind: "optin_again", lead: { phone: "+919812340014" } } })).toBe(1);
+    // Not opted out: nothing to reopen, even with a START in the chat.
+    expect(await reopenIfRestarted("9812340014", async () => new Date())).toBe(false);
+  });
+
+  it("a zero salary is an answer: the income saved earlier is not used", async () => {
+    await save({ phone: "9812340015", budget: "1 Cr", monthly_income: "1.5 lakh", savings: "20 lakh" });
+    const res = await save({ phone: "9812340015", monthly_income: "0" });
+    expect(res.body.loan_check).toContain("Co-applicant");
+    expect(await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340015" } })).toMatchObject({ monthlyIncome: 0 });
   });
 
   it("bad payloads: 400 without a phone, 422 for a junk number", async () => {

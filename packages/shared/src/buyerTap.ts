@@ -46,6 +46,13 @@ const THING = /\b(e?mail|message|msg|invite|sms|otp|link|brochure|pdf|photos?|lo
 /** Typed text only counts when it is short: a long message mentioning "call" is a conversation, not a request. */
 const TYPED_MAX = 60;
 
+const START = /^(?:(?:dobara|phir se|wapas|please|pls) )*(?:start|unstop)(?: (?:karo|kar do|kar dijiye|kijiye|again|please|pls|phir se|dobara|messages?|msgs?|updates?))*$/;
+
+/** "START", "Start karo phir se": messages are welcome again. Not "Start date kya hai?". */
+export function isStartText(content: unknown): boolean {
+  return START.test(String(content ?? "").replace(/^\s*button\s*:\s*/i, "").toLowerCase().replace(/[.!\s]+$/, "").replace(/\s+/g, " ").trim());
+}
+
 export function parseBuyerTap(content: unknown): BuyerTap | null {
   const raw = String(content ?? "").trim();
   if (!raw) return null;
@@ -54,6 +61,7 @@ export function parseBuyerTap(content: unknown): BuyerTap | null {
   const label = text.toLowerCase().replace(/[.!\s]+$/, "").replace(/\s+/g, " ");
   const exact = BUTTONS[label];
   if (exact) return exact;
+  if (isStartText(raw)) return "start";
   if (isButton || text.length > TYPED_MAX) return null;
   if (CALL_ME.test(text)) return NEGATION.test(text) ? "no_call" : LATER.test(text) ? null : "call_me";
   if (ARRIVED.test(text) && !NEGATION.test(text) && !THING.test(text)) return "arrived";

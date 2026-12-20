@@ -1,4 +1,4 @@
-import { detectDisqualifier, type KippsContactBody, type KippsContactPayload } from "@chhaano/shared";
+import { detectDisqualifier, isStartText, type KippsContactBody, type KippsContactPayload } from "@chhaano/shared";
 import { env } from "../env.js";
 import { logger } from "./logger.js";
 
@@ -266,8 +266,7 @@ export function isStopMessage(content: unknown): boolean {
 
 /** The buyer opts back in after a STOP, the way WhatsApp senders usually offer it: "START" (or "UNSTOP"). */
 export function isStartMessage(content: unknown): boolean {
-  const text = String(content ?? "").replace(/^\s*button:\s*/i, "").trim();
-  return /^(?:start|unstop)\b/i.test(text);
+  return isStartText(content);
 }
 
 /**
@@ -547,6 +546,13 @@ export const kipps = {
     }
     // A "START" sent after the latest STOP lifts it.
     return last && started && started > last ? null : last;
+  },
+
+  /** When the buyer's newest message is a START, its time, else null. Only the newest: an older one may be from before the STOP. */
+  buyerRestartAt: async (phone: string): Promise<Date | null> => {
+    let last: { content: unknown; at: Date } | null = null;
+    for (const m of await buyerMessages(phone)) if (!last || m.at > last.at) last = m;
+    return last && isStartMessage(last.content) ? last.at : null;
   },
 
   /**

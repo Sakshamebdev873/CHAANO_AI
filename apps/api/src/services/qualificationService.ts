@@ -7,6 +7,7 @@ import {
   type LoanCheck,
   loanCheck,
   loanCheckText,
+  noIncome,
   objectionText,
   parseBudgetInr,
   parseEmiInr,
@@ -348,13 +349,15 @@ function loanFor(
   q: QualificationPayload,
   lead: Lead,
 ): { check: LoanCheck; fits: LoanCheck["fits"]; income: number; emi?: number; savings?: number } | null {
-  const income = parseMonthlyInr(q.monthly_income) ?? lead.monthlyIncome ?? undefined;
-  if (!income) return null;
+  // "Salary 0 hai" is an answer: the income saved earlier must not stand in for it.
+  const zero = noIncome(q.monthly_income);
+  const income = zero ? 0 : (parseMonthlyInr(q.monthly_income) ?? lead.monthlyIncome ?? undefined);
+  if (!income && !zero) return null;
   const emi = parseEmiInr(q.existing_emi) ?? lead.existingEmi ?? undefined;
   const savings = parseSavingsInr(q.savings) ?? lead.savingsInr ?? undefined;
   const priceInr = loanPrice(q.budget ?? lead.budget, q.bhk ?? lead.bhk);
-  const check = loanCheck({ priceInr, monthlyIncome: income, existingEmi: emi, savingsInr: savings });
-  return { check, fits: check.fits, income, emi, savings };
+  const check = loanCheck({ priceInr, monthlyIncome: income ?? 0, existingEmi: emi, savingsInr: savings });
+  return { check, fits: check.fits, income: income ?? 0, emi, savings };
 }
 
 export function loanPrice(budget: string | null | undefined, bhk: string | null | undefined): number {

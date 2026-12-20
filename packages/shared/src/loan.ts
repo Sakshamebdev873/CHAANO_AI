@@ -61,6 +61,11 @@ const isNone = (raw: string) => {
   return /^(no|none|nil|nahi|nahin|zero|0)\b/.test(t) ? !/[1-9]/.test(t) : /^(koi|kuch|abhi)\b.*\b(nahi|nahin)\b/.test(t) && !/[1-9]/.test(t);
 };
 
+/** "0", "zero", "0 salary": no income at all. "nahi bataunga" is a refusal to say, not a zero. */
+export function noIncome(raw: string | null | undefined): boolean {
+  return Boolean(raw) && /^(?:0|zero)(?![\d.])/.test(normal(raw!).trim()) && !/[1-9]/.test(raw!);
+}
+
 /** EMIs already paid per month: "nahi" / "koi nahi" / "no" = 0, else like parseMonthlyInr. */
 export function parseEmiInr(raw: string | null | undefined): number | undefined {
   if (raw && isNone(raw)) return 0;
@@ -95,6 +100,8 @@ export interface LoanCheck {
   downPaymentInr: number;
   gapInr: number;
   fits: "yes" | "stretch" | "no";
+  /** The buyer said they earn nothing themselves. */
+  noIncome: boolean;
   /** Savings were given (else the gap is the whole down payment and the text says so). */
   savingsKnown: boolean;
 }
@@ -120,12 +127,14 @@ export function loanCheck(i: LoanInput): LoanCheck {
     downPaymentInr: round1k(down),
     gapInr: gapR,
     fits,
+    noIncome: i.monthlyIncome <= 0,
     savingsKnown: i.savingsInr !== undefined,
   };
 }
 
 /** What Riya says, word for word, one line (Hinglish). */
 export function loanCheckText(c: LoanCheck): string {
+  if (c.noIncome) return "Estimate: apni income ke bina home loan mushkil hai. Co-applicant (jaise spouse ya parents) ki monthly income bata dijiye, toh unke saath ka andaza bata doon. Ye sirf andaza hai, bank approval nahi.";
   // EMIs already take half the income: a "₹0 loan" line reads like a bug, so say what it means.
   if (c.loanInr <= 0) return "Estimate: abhi chal rahi EMI ke saath naya home loan mushkil lag raha hai. Ye sirf estimate hai, bank approval nahi. Hamare expert aapko options bata denge.";
   const head = `Estimate: loan ~${formatInr(c.loanInr)}, EMI ~${formatInr(c.emiInr)}/mahina. Down payment ${formatInr(c.downPaymentInr)}`;

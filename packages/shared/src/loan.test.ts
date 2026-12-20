@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loanCheck, loanCheckText, parseEmiInr, parseMonthlyInr, parseSavingsInr } from "./loan";
+import { loanCheck, loanCheckText, noIncome, parseEmiInr, parseMonthlyInr, parseSavingsInr } from "./loan";
 
 describe("parseMonthlyInr", () => {
   it("reads income the way buyers type it", () => {
@@ -9,6 +9,15 @@ describe("parseMonthlyInr", () => {
     expect(parseMonthlyInr("₹1,50,000 per month")).toBe(150_000);
     expect(parseMonthlyInr("pata nahi")).toBeUndefined();
     expect(parseMonthlyInr(undefined)).toBeUndefined();
+  });
+  it("no income: a plain zero, not a refusal to say", () => {
+    for (const t of ["0", "zero", "0 salary", "₹0"]) expect(noIncome(t)).toBe(true);
+    for (const t of ["nahi bataunga", "pata nahi", "90k", "0.9 lakh", undefined]) expect(noIncome(t)).toBe(false);
+  });
+  it("no income: the text does not blame an EMI", () => {
+    const text = loanCheckText(loanCheck({ priceInr: 1e7, monthlyIncome: 0, savingsInr: 20e5 }));
+    expect(text).toContain("income");
+    expect(text).not.toContain("EMI");
   });
   it("EMIs: 'nahi' is zero", () => {
     expect(parseEmiInr("nahi koi EMI nahi")).toBe(0);

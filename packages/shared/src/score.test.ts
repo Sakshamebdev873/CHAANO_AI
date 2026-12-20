@@ -335,6 +335,33 @@ describe("review fixes (15 Dec): disqualifiers", () => {
     },
   );
 
+  // Live test, 20 Dec: "Brochure mat bhejo" opted the buyer out, and "msg mat karo" did not.
+  it.each(["pls stop", "msg mat karo", "Mujhe msg mat karo ab", "mujhe message mat bhejna", "messages band kar do", "band kar dijiye", "mat karo message", "mat bhejo", "ab mat bhejo", "remove my number", "स्टॉप", "don’t message me", "message karna band karo", "Don't call me"])(
+    "%j is an opt-out too",
+    (text) => {
+      expect(detectDisqualifier(text)).toBe("optout");
+    },
+  );
+  it.each([
+    "Brochure mat bhejo, possession kab hai wo batao",
+    "photos mat bhejo abhi, pehle price",
+    "Don't call me, WhatsApp pe baat karo",
+    "Stop ke paas hai kya project?",
+    "AC band karo matlab?",
+    "gate raat ko band karo ge kya",
+    "call mat karo, message karo",
+    "aapne message nahi bheja",
+    "office space ke paas ghar chahiye",
+    "mera office space se door hai",
+    "neeche shop bhi hai kya?",
+    "broker ke through nahi lena",
+  ])("%j is a normal buyer message", (text) => {
+    expect(detectDisqualifier(text)).toBeUndefined();
+  });
+  it.each(["shop chahiye", "dukaan chahiye", "office space chahiye", "commercial property dekh raha hoon"])("%j is still commercial", (text) => {
+    expect(detectDisqualifier(text)).toBe("commercial");
+  });
+
   it("a buyer who rents nearby gets the bonus, not JUNK", () => {
     const r = qualify({ notes: "kiraye pe rehte hain, apna flat lena hai", visit_slot: "Sat 11am" });
     expect(r.tier).toBe("HOT");

@@ -1,6 +1,7 @@
-import type { BuyerTap } from "@chhaano/shared";
+import { type BuyerTap, normalizePhone } from "@chhaano/shared";
 import type { Lead } from "../generated/prisma/client.js";
 import { env } from "../env.js";
+import { kipps } from "../lib/kipps.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { recordConsent } from "./consentService.js";
@@ -72,5 +73,35 @@ export async function handleTap(lead: Lead, tap: BuyerTap, at: Date): Promise<vo
     }
     default:
       await prisma.event.create({ data: { leadId: lead.id, type: "tap.logged", payload: { tap, at: iso } } });
+  }
+}
+
+/** Riya's function waits ~5 s for our answer, so the START check may take this long at most. */
+const RESTART_CHECK_MS = 2_500;
+
+/**
+ * "START" comes with Riya's save seconds later, before the worker's next look at the chats. On 20 Dec that save
+ * was refused as "said STOP", yet Riya told the buyer the visit was noted and never saved it again.
+ * So a save for an opted-out buyer first checks whether their newest message is START.
+ */
+export async function reopenIfRestarted(
+  phone: string,
+  restartAt: ((phone: string) => Promise<Date | null>) | undefined = env.KIPPS_WHATSAPP_AGENT_ID && kipps.isConfigured() ? kipps.buyerRestartAt : undefined,
+): Promise<boolean> {
+  const p = normalizePhone(phone);
+  if (!p.ok || !restartAt) return false;
+  const lead = await prisma.lead.findUnique({ where: { phone: p.e164 } });
+  if (!lead || lead.stage !== "OPTOUT" || lead.isSimulated) return false;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const at = await Promise.race([restartAt(lead.phone), new Promise<null>((r) => (timer = setTimeout(() => r(null), RESTART_CHECK_MS)))]);
+    if (!at) return false;
+    await handleTap(lead, "start", at);
+    return true;
+  } catch (err) {
+    logger.warn({ leadId: lead.id, err: err instanceof Error ? err.message : String(err) }, "START check failed");
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
 }

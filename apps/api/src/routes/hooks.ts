@@ -12,6 +12,7 @@ import { agentDateHints, callHeldUntil, callOnRequest, istParts } from "../servi
 import { recentHandoff } from "../services/handoffWatch.js";
 import { refreshKippsContact } from "../services/kippsSync.js";
 import { findOrCreateLead, saveQualification } from "../services/qualificationService.js";
+import { reopenIfRestarted } from "../services/tapHandlers.js";
 
 export const hooksRouter = Router();
 
@@ -38,6 +39,7 @@ hooksRouter.post("/hooks/kipps/qualification", async (req, res) => {
     res.status(400).json({ ok: false, error: "validation", message: parsed.error.issues[0]?.message });
     return;
   }
+  await reopenIfRestarted(parsed.data.phone);
   const saved = await saveQualification(parsed.data, req.body);
   if ("error" in saved) {
     res.status(422).json({ ok: false, error: saved.error });

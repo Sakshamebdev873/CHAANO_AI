@@ -395,10 +395,28 @@ export const PAYS_RENT =
 
 /**
  * STOP in any form ends all contact. "don't contact me" counts; "don't contact me on weekends" is a preference, not a STOP.
+ * "Brochure mat bhejo" turns down one thing, "don't call me, WhatsApp karo" one channel: neither is a STOP (20 Dec live test).
  * Devanagari STOP phrases are matched as is, before the text is romanized.
  */
-const OPTOUT =
-  /^stop\b(?! (by|at|in|for|over)\b)|please stop|stop (messag|texting|sending|calling|contact)|unsubscribe|opt.?out|message (mat|na) (karo|bhejo)|\bmat bhejo\b|\bband karo\b|don'?t (message|contact|call|text|whatsapp)( me)?( again| anymore| please)*\s*([.!,]|$)|मत भेजो|मैसेज मत|बंद करो/;
+const OPTOUT = new RegExp(
+  [
+    /^(?:(?:pls|plz|please|kripya) )?stop\b(?! (?:by|at|in|for|over|ke|ki|ka|se|pe|par|kitn\w*)\b)/,
+    /please stop|stop (?:messag|texting|sending|calling|contact)|unsubscribe|opt.?out/,
+    /\b(?:messages?|msgs?|sms|updates?) (?:mat|na) (?:kar|bhej)(?:o|na|iye|iyega|ein|do)\b/,
+    /\bmat (?:kar|bhej)o (?:messages?|msgs?|sms|updates?)\b/,
+    /(?<!\b(?:brochures?|photos?|images?|pics?|pdf|links?|location|videos?|invite|otp|address|e?mail|list|plan) )\bmat bhejo\b/,
+    /^(?:(?:ab|bas|please|pls|plz|ye|yeh|isko|isse|sab) )*band kar(?:o|iye| do| dijiye| dena)\b/,
+    /\b(?:messages?|msgs?|sms|updates?|whatsapp|karna|bhejna)(?: (?:ab|sab|please|pls))? band kar(?:o|iye| do| dijiye| dena)\b/,
+    /\b(?:remove|delete) my (?:number|contact)\b|\bmera number (?:hata|delete|remove)/,
+    /don['’]?t (?:message|contact|call|text|whatsapp)(?: me)?(?: again| anymore| please)*\s*(?:$|[.!,](?!.*\b(?:whats ?app|messages?|msg|text|chat|call)\b))/,
+    /मत भेजो|मैसेज मत|बंद करो|^स्टॉप/,
+  ]
+    .map((r) => r.source)
+    .join("|"),
+);
+
+/** A shop or office as a landmark or a question about the building, not what they want to buy. */
+const PLACE_NEARBY = /\b(?:commercial(?: area)?|shops?|office space|showroom|dukaan)\b(?: (?:ke|k|se) (?:paas|pass|nazdeek|kareeb|door|dur)| (?:bhi )?(?:hai|hain)\b(?! chahiye))/g;
 
 /** "not a broker", "no brokers please" (before) and "broker nahi hoon", "rent nahi chahiye" (after). A comma ends the reach. */
 const NEG_BEFORE = /(\bnot?\b|\bnahi\b|\bnahin\b|n't|\bnever\b|\bwithout\b)[\s\w-]{0,12}$/;
@@ -427,10 +445,10 @@ export function detectDisqualifier(text: string | null | undefined): Disqualifie
   if (OPTOUT.test(raw)) return "optout";
   const t = roman(raw);
   if (OPTOUT.test(t)) return "optout";
-  if (said(/broker|channel partner|\bcp\b|property (agent|dealer)|dealer hoon|agent hoon|real estate agent/, t)) return "broker";
+  if (said(/broker(?! ke (?:through|bina|thru)\b)|channel partner|\bcp\b|property (agent|dealer)|dealer hoon|agent hoon|real estate agent/, t)) return "broker";
   if (said(/competitor/, t)) return "competitor";
   if (!PAYS_RENT.test(t) && said(/\brent\b|kiray[ae] (pe|par)|\blease\b|pg chahiye|rental flat/, t)) return "rent";
-  if (said(/commercial|\bshop\b|office space|dukaan|showroom/, t)) return "commercial";
+  if (said(/commercial|\bshop\b|office space|dukaan|showroom/, t.replace(PLACE_NEARBY, " "))) return "commercial";
   if (said(/vacancy|naukri|hiring|job (chahiye|dhoondh|looking)|looking for (a )?job/, t)) return "job_seeker";
   if (said(/\bstudent\b|college project/, t)) return "student";
   if (!ABROAD.test(t) && /other city|doosr[ae] (city|shehar)|not in pune/.test(t)) return "other_city";
