@@ -1,143 +1,228 @@
-# CHAANO_AI
+# Chhaano
 
-**Chhaano** sorts a real-estate broker's ~500 monthly leads down to the ~15 real buyers. It dedupes and junk-filters every lead, qualifies it over a Hinglish WhatsApp chat, and hands the hot ones to a rep.
-Built for the Kipps.AI Agentic AI Hackathon, Season 2 (Sales track: "WhatsApp Lead-to-Booking").
+**A WhatsApp agent that qualifies real-estate leads in Hinglish, books the site visit with the whole family, and makes sure a hot buyer gets called.**
+
+*Kipps.AI Agentic AI Hackathon, Season 2 · Sales track: "WhatsApp Lead-to-Booking"*
+
+| | |
+|---|---|
+| **Website** | https://chhaano-sigma.vercel.app |
+| **Dashboard** | https://chhaano-sigma.vercel.app/dashboard (login needed: it shows buyers' phone numbers) |
+| **API status** | https://chaano-ai.onrender.com/health |
+
+## The problem
+
+A broker gets hundreds of leads a month from portals, ads and Excel sheets. Most are duplicates, junk or "just looking". Reps dial them all, so the few real buyers wait, and another broker calls them first.
+
+When a buyer is serious, the chat often stops at *"wife se puchna padega"*. The people who decide were never in the conversation.
+
+## What Chhaano does
 
 ```
-Next.js intake (form / Excel / CSV)
-  → Express: normalise phone, junk pre-check, dedupe (Postgres)
-  → Kipps.AI Contact upsert (Contacts REST API) + lead_opener template
-  → WhatsApp AI agent qualifies → save_qualification → Express scores it (fixed rules, not the LLM)
-  → Hot: rep card + visit booking · Warm: nurture · Cold: kept, re-scored when they reply · Junk: tag
+Lead (form / Excel / CSV / WhatsApp)
+  → SAVE       normalise the phone, drop junk, merge duplicates, sync to Kipps Contacts
+  → ACTION     Riya, the Kipps WhatsApp agent, qualifies the buyer in Hinglish
+  → DECIDE     fixed rules score the answers: HOT · WARM · COLD · JUNK
+  → ESCALATE   the rep gets a card that says why; no tap in 15 minutes, the backup rep gets it
+  → FOLLOW-UP  visit reminders, "Pahunch gaya", "kaisa laga?", nurture, AI call if the buyer wants one
 ```
+
+**The LLM only extracts the buyer's answers. Fixed, tested rules decide the score and the tier**, so every point on a lead has a reason a rep can read.
+
+## The family loop
+
+When a buyer says the family decides, the chat doesn't end. Riya sends a message to forward, with a signed link. The family opens it, asks questions, and picks a weekend slot.
+
+```mermaid
+sequenceDiagram
+    participant B as Buyer
+    participant R as Riya (Kipps agent)
+    participant E as Express API
+    participant F as Family
+    participant S as Sales rep
+
+    B->>R: "2 mahine mein lena hai, par wife se puchna padega"
+    R->>E: save_qualification(decision_maker, timeline, ...)
+    E-->>R: score + signed family link
+    R->>B: Message to forward
+    B->>F: Forwards it on WhatsApp
+    F->>E: Opens /f/<token>, asks "School paas hai?"
+    E-->>F: Answer from fixed project facts
+    F->>E: Picks Sunday 11am
+    E->>E: Visit booked, lead turns HOT
+    E->>S: Rep card: who, why, and what they asked
+    E->>B: visit_confirmation
+```
+
+- We never message the family ourselves, because they gave no consent. The buyer forwards the link.
+- On the family page, an LLM may pick *which* fixed fact answers a question. It never writes the answer, so it can't invent a price or a date. If nothing fits, the question goes to the rep.
+
+## A hot buyer is never left waiting
+
+```mermaid
+flowchart TD
+    H[Lead turns HOT, or asks for a person] --> C[Card to the rep on WhatsApp<br/>why hot + 30-second brief]
+    C -->|taps 'Call kar liya'| D[Done]
+    C -->|card not delivered| X[Window cut to 2 minutes]
+    C -->|no tap in 15 minutes| Y[Time's up]
+    X --> Y
+    Y --> K[Card to the backup rep]
+    Y --> O[Buyer is asked: shall we call you?]
+    O -->|'Haan, call karo'| V[Kipps voice agent calls<br/>9 am to 9 pm only]
+```
+
+Timers are rows in Postgres, not `setTimeout`, so a restart loses nothing. The AI calls only a buyer who asked for it, and says at the start that it is an AI.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  subgraph SAVE
-    A[Next.js intake<br/>form · Excel · CSV] --> B[Express API<br/>normalise · junk check · dedupe]
-    B --> C[(Postgres / Neon)]
-    B --> D[Kipps Contacts<br/>upsert + custom fields]
-    B -. original file .-> F[(Cloudinary, private)]
+  subgraph Kipps[Kipps.AI]
+    CO[Contacts<br/>fields + tags]
+    WA[WhatsApp agent 'Riya'<br/>Knowledge Base, Calendar]
+    VO[Voice agent]
+    TP[Approved templates]
   end
-  subgraph ACTION
-    D --> E[Kipps WhatsApp agent 'Riya'<br/>Hinglish qualification chat]
-    E -- save_qualification API Function --> B
+  subgraph Chhaano
+    WEB[Next.js<br/>website + dashboard]
+    API[Express API<br/>dedupe · scoring · escalation]
+    WK[Worker, every 30 s<br/>timers · follow-ups · chat watchers]
+    DB[(Postgres / Neon)]
+    FAM[Family page]
   end
-  subgraph DECIDE_ESCALATE[DECIDE + ESCALATE]
-    B --> G{Score 0–100<br/>HOT · WARM · COLD · JUNK}
-    G -- HOT --> H[rep_hot_card WhatsApp template<br/>to the rep]
-    H -- rep_ack API Function --> B
-  end
-  subgraph FOLLOW_UP[FOLLOW-UP]
-    B --> I[Escalation monitor<br/>15 min, then backup rep]
-    B --> J[Kipps voicebot call<br/>when the buyer goes quiet<br/>needs a Kipps calling number]
-  end
-  C --> K[Next.js dashboard<br/>500 → 15 funnel, call queue, lead timeline]
+  WEB --> API
+  API <--> DB
+  WK <--> DB
+  API --> CO
+  WA -- API Functions --> API
+  VO -- API Functions --> API
+  WK --> TP
+  WK -- reads recent chats --> WA
+  API --> VO
+  FAM --> API
 ```
+
+Kipps.AI is the conversation layer. Chhaano is the system of record around it.
 
 ## How we used Kipps.AI
 
-Kipps.AI is the conversation layer: it holds the contacts, runs the WhatsApp agent and sends the templates. Chhaano's Express API is the system of record around it (dedupe, scoring, escalation, audit trail).
+| Kipps.AI feature | What it does here | Code |
+|---|---|---|
+| **Contacts API** | Every clean lead with consent becomes a contact with score, tier, budget, BHK, visit slot and reason as custom fields | [`kippsSync.ts`](apps/api/src/services/kippsSync.ts) |
+| **Contact tags** | `hot-lead`, `visit-booked`, `human-handoff` and `family-engaged`, set from the lead's real state | [`leadService.ts`](apps/api/src/services/leadService.ts) |
+| **WhatsApp agent** | Riya qualifies in Hinglish, and understands Hindi voice notes and images | Prompt in Kipps |
+| **API Functions** | `save_qualification` saves each answer. The reply tells Riya today's date, the next step, and the loan estimate, cost sheet or family link when needed | [`hooks.ts`](apps/api/src/routes/hooks.ts) |
+| **Knowledge Base** | Price, carpet area, possession, RERA. A question it doesn't cover is saved for the rep, and the chat goes on | Text in Kipps |
+| **Google Calendar** | Invite when the buyer gives an email | Kipps functions |
+| **Message templates** | 13 Meta-approved templates: opener, visit sequence, nurture, call offer, opt-in, rep cards | [`followUpService.ts`](apps/api/src/services/followUpService.ts) |
+| **Voice agent** | Hindi call that saves answers through the same scoring | [`kipps.ts`](apps/api/src/lib/kipps.ts) |
+| **Inbox** | The rep takes over the chat after a handoff | – |
 
-| Stage | Kipps.AI feature | How Chhaano uses it | Code |
+**When an agent skips a function.** In testing, Riya sometimes said "note kar liya" without calling the function. So the worker also reads recent chats and acts on what was really said: handoffs ([`handoffWatch.ts`](apps/api/src/services/handoffWatch.ts)), the rep's "Call kar liya" ([`repAckWatch.ts`](apps/api/src/services/repAckWatch.ts)), and the buyer's buttons and STOP ([`buyerTapWatch.ts`](apps/api/src/services/buyerTapWatch.ts)). Whichever path arrives first wins.
+
+## Scoring
+
+Ten signals, 100 points, in [`score.ts`](packages/shared/src/score.ts):
+
+| Signal | Max | Signal | Max |
 |---|---|---|---|
-| SAVE | Contacts REST API (`/api/v1/contacts/contacts/`, `bulk_upload_text/`) | Every clean, consenting lead is upserted as a Kipps contact; Excel/CSV uploads go in bulk | `apps/api/src/services/kippsSync.ts` |
-| SAVE | Template `lead_opener` | First WhatsApp to every new consenting lead from the form or an upload, capped per day (`OPENER_DAILY_CAP`) | `apps/api/src/services/followUpService.ts` |
-| SAVE | Contact custom fields | `pnpm kipps:setup` creates `lead_score`, `tier`, `budget`, `bhk`, `locality`, `visit_slot`, `enquiry_count`, `why_hot`, `stage`, `project`, `lead_sources` | `packages/shared/src/kipps.ts` |
-| ACTION | WhatsApp AI agent ("Riya", GPT-4.1 on Kipps) | Qualifies the buyer in Hinglish: budget, locality, BHK, timeline, loan, decision maker, visit slot | Prompt in the agent settings |
-| ACTION | Agent API Functions | `save_qualification` posts each answer to `POST /hooks/kipps/qualification`; `{{phone_number}}` ties the chat to the lead. The reply carries today's IST date, the visit as `visit_date`/`visit_time` for the Google Calendar functions, and the next step by function name | `apps/api/src/routes/hooks.ts` |
-| ACTION | Knowledge Base ("Demo Heights project facts") | Riya answers price, carpet area, possession, RERA, payment plan, amenities and visit timings from it, and sends the photos/brochure link from it. A question it doesn't cover is **not** a handoff: Riya says she'll confirm with the expert, saves it as `open_question`, and goes on qualifying. Express notes it once on the lead's timeline, lists it under "Open questions" on the lead page, and adds it to the rep card's reason line ("· Asked: …") | Text in the Kipps Knowledge Base |
-| ACTION | Voice notes + image understanding | A buyer can send a Hindi voice note or a listing screenshot; the agent reads it and saves the answers like typed text | Agent AI settings |
-| DECIDE | Lead Qualification (`/campaign/leads/?lead_status=`) | Polled as a fallback when an API Function call is missed. The tier itself is decided in Express by the rubric in `packages/shared/src/score.ts` (10 signals, HOT ≥ 76), so the LLM extracts answers and fixed rules decide | `apps/api/src/services/kippsPoll.ts` |
-| DECIDE | Contact tags | Express tags the Kipps contact `hot-lead`, `visit-booked` and `human-handoff` from the lead's state on every sync (the agent skipped its Tag Contact calls in testing), and keeps tags already there; the agent's `tag_broker` marks brokers. The Contacts screen reads like a CRM | `apps/api/src/services/leadService.ts` |
-| ESCALATE | Assign to Human Agent + API Function `notify_handoff`, and Express watching Riya's handoff line | Buyer asks for a person, gets upset, or wants to negotiate. Kipps did not make the `notify_handoff` call in testing, so the worker also reads the agent's chats every tick: when Riya says her fixed line ("…property expert ko jod rahi hoon…") within the last 2 h, Express logs the handoff with the buyer's words, sends the rep a card that says why, and tags the contact `human-handoff`. Whichever comes first wins; the other sees it is done. **Don't reword that line in the prompt.** After the line, the prompt keeps Riya to one holding reply ("Hamare expert jaldi isi chat mein reply karenge"), with no prices or facts, until the rep replies in the Kipps Inbox, which switches the chat to manual. Kipps' manual-reply endpoints don't accept the API key, so Express can't switch it. | `apps/api/src/services/handoffWatch.ts`, `apps/api/src/routes/hooks.ts` |
-| ESCALATE | WhatsApp template (Meta-approved) | A rep card (`KIPPS_REP_CARD_TEMPLATE`) goes to the rep for every HOT lead; the rep's "Call kar liya" reply calls `rep_ack` → `POST /hooks/kipps/rep-ack` | `apps/api/src/services/escalationService.ts` |
-| BOOK | Template `visit_confirmation` | Sent the moment the chat books a visit slot ("Sat 21 Dec, 11am" is read as IST) | `apps/api/src/services/followUpService.ts` |
-| BOOK | Agent API Function reply + public family page | **Family loop.** When the buyer says the family decides ("wife se puchna padega"), the `save_qualification` reply hands Riya a signed link (`family_link`) and the exact message to forward, once per lead. The family opens `/f/<token>` (served by Express on the ngrok domain, `PUBLIC_API_ORIGIN`) and picks a weekend slot: Express re-runs the same save with the agent's answers plus `decision_maker` = family together (5 → 10 points) and the slot, so the lead turns HOT, the rep card and `visit_confirmation` go out, and the contact gets the `family-engaged` tag. Opens are counted by the page's script, so WhatsApp's link-preview bot never counts | `apps/api/src/services/familyService.ts`, `apps/api/src/routes/family.ts` |
-| FOLLOW-UP | Templates `visit_reminder`, `warm_nurture` | Planned as `FollowUp` rows: reminder 24 h before the visit (none for a visit later the same day: the approved text says "kal"), nurture 72 h after a lead turns WARM. The worker sends them when due and skips leads that opted out or moved on. Before any template or call, Express reads the buyer's last Kipps messages: a STOP (button or text) makes the lead OPTOUT even if the agent did not save it | `apps/api/src/services/followUpService.ts` |
-| FOLLOW-UP | Template `precall_notice` + voicebot (`/speech/phone-call/`) | A buyer who doesn't reply to `lead_opener` within `NO_REPLY_CALL_MINUTES` gets an AI call, then the heads-up (also `POST /demo/no-reply/:leadId`). A HOT or handed-off buyer whose rep doesn't tap "Call kar liya" within `ESCALATION_MINUTES` also gets the AI call, once (the backup rep's timeout doesn't call again). Demo: `DEMO_CALL_TO` in `apps/api/.env` makes every call and its heads-up ring that number instead of the buyer's. Status: works (16 Dec). Calls go out through `/speech/outbound-sip-call/` from Kipps' calling number (`KIPPS_CALL_FROM`), the same way the dashboard's "Get a call from agent" does. The older `/speech/phone-call/` returns 400 on the Free plan. A failed call is logged as `call.failed` with Kipps' reason | `apps/api/src/routes/escalations.ts` |
-| AUDIT | Inbox / chat logs | Full conversation per lead; Chhaano keeps its own event timeline next to it | dashboard → lead detail |
+| Purchase timeline | 20 | Engagement | 8 |
+| Budget fit | 15 | Clear requirement | 8 |
+| Site visit | 15 | Possession fit | 6 |
+| Financing | 10 | Source, repeat enquiry | 5 |
+| Decision-maker | 10 | Motivation | 3 |
 
-Every Kipps call goes through one client (`apps/api/src/lib/kipps.ts`) with `Api-Key` auth, a 10 s timeout and backoff on 429/5xx. Incoming API Function calls are checked with an `X-Chhaano-Secret` header (constant-time compare). Leads without WhatsApp opt-in, and junk leads, never reach Kipps.
+Checked in this order:
 
-## What works today, and what doesn't
+1. Broker, rental, STOP and the like → **JUNK**
+2. Never replied → **UNKNOWN**
+3. Visit booked → **HOT**
+4. The project can't serve them (budget too low, wrong BHK, wants ready-to-move) → **COLD**
+5. Score 76+, buying within 3 months, budget fits → **HOT**. If the loan check shows a large down-payment gap → **WARM**
+6. Score 40+ → **WARM**, else **COLD**
 
-| Works end to end (tested on a real phone) | Not yet |
+The weights are our proposal, not a trained model. A pilot would calibrate them on closed deals. As a check, we asked Gemini to grade 20 synthetic chats as a sales manager would. It agreed with the rules on 17 (`pnpm agreement`).
+
+## More than lead capture
+
+- **Loan check:** income, EMIs and savings give a rough loan estimate and down-payment gap. It is an estimate, never an approval.
+- **Cost sheet:** the all-in price with stamp duty and registration, and the RERA number.
+- **Visit day:** a reminder, a "Pahunch gaya" button that alerts the rep, a follow-up for a missed visit, then "kaisa laga?". Objections go back to the rep.
+- **Rep Coach:** an opening line, likely blockers and what to ask, for the rep about to call. The buyer's name, phone, email and links are removed before anything goes to Gemini.
+- **Proof pack:** a timestamped record of who brought the buyer, with a SHA-256 to show later edits.
+- **Consent log:** every opt-in, STOP and call request, with its source and time.
+
+## What works, and what doesn't yet
+
+**Tested on real phones, 15–20 December**
+- Form → opener → Hinglish chat → score → visit → confirmation and reminder
+- Rep card delivered, and "Call kar liya" closes it
+- Rep timeout, handoff to a person, STOP and START
+- Cost sheet, calendar invites, nurture and opt-in messages
+- AI voice call requested from the chat: connected in about 10 seconds and saved the answers
+
+**Tested with a local database, not yet on a phone**
+- Riya sending the family link in a live chat. The page itself, its questions and its booking work.
+
+**Known gaps**
+- Riya sometimes confirms a changed visit without saving it, so the old slot stays.
+- The voice agent asks for BHK and budget again, even when the chat already has them.
+- One project only. Demo Heights, its brochure and its RERA number are samples.
+- The dashboard's funnel is **simulated**: 500 enquiries → 413 unique buyers → 13 HOT, scored with the same rules. Switch to "Real" for real leads only.
+
+## Security and privacy
+
+- **No consent, no message.** Form and uploaded leads without WhatsApp opt-in are stored but never sent to Kipps. Neither is junk.
+- **STOP** closes the lead, cancels follow-ups and clears its Kipps tags. Only START reopens it.
+- **Promotional messages** stop 7 days after the buyer's last message, unless they opt in to updates.
+- Kipps calls are checked against a shared secret with a constant-time compare. The lead API answers only our Next.js server.
+- Family and rep links are HMAC-signed, one per record.
+- Uploaded files are private, with download links that expire in 5 minutes.
+- Passwords use scrypt with a salt per user. Sessions are signed, httpOnly cookies. Sign-up needs a team code.
+
+## Tests
+
+| Package | Tests |
 |---|---|
-| Form intake → dedupe → Kipps contact → `lead_opener` | The no-reply and no-rep-ack timers ringing a phone by themselves end to end (each step was tested on its own: call + `precall_notice` to the demo number, 16 Dec) |
-| Outbound AI call by API (`/speech/outbound-sip-call/`) + `precall_notice`, to `DEMO_CALL_TO` in the demo (rang, 16 Dec) | |
-| Hinglish chat → `save_qualification` → score → HOT / WARM | Rep card: `rep_hot_card` hits Meta's marketing cap (131049); the UTILITY rewrite `rep_lead_assigned` is awaiting Meta approval |
-| `visit_confirmation`, `visit_reminder`, `warm_nurture` delivered and read | The rep's "Call kar liya" → `rep_ack` loop, end to end |
-| Delivery check: a Meta failure shows on the lead timeline within a minute | Google Calendar booking from the chat |
-| Family loop: link in the save reply → family page → slot → HOT, rep card, visit confirmation (tested on Postgres, 16 Dec) | The family loop on a real phone: Riya sending the forward message, and the page through ngrok |
+| `packages/shared`: scoring, phones, dates, Hindi parsing | 301 |
+| `apps/api` | 446, of which 118 need a database |
+| `apps/web` | 49 |
 
-The 500 → 15 funnel on the dashboard is **simulated** (`pnpm simulate`, seed 2026), scored with the same rubric but never sent to Kipps. Switch the dashboard to "Real" to see only real leads. Demo Heights is a placeholder project, and its RERA number is a sample.
+`pnpm test` skips the database tests. To run them, point `DATABASE_URL` at a **throwaway** Postgres and set `DB_TESTS=1`. They wipe the tables.
+
+## Run locally
+
+Needs Node 22.12+, pnpm and a Postgres database.
+
+```bash
+pnpm install
+
+cp .env.example apps/api/.env                  # DATABASE_URL, HOOK_SECRET, SERVER_SECRET, Kipps keys
+cp apps/web/.env.example apps/web/.env.local   # same SERVER_SECRET, plus SIGNUP_CODE and SESSION_SECRET
+
+pnpm --filter @chhaano/api db:deploy           # create the tables
+pnpm seed                                      # add the reps named in .env
+pnpm simulate                                  # optional: 500 demo leads
+
+pnpm dev:api                                   # http://localhost:4000/health
+pnpm dev:web                                   # http://localhost:3000, sign up at /signup
+```
+
+- **Kipps:** `pnpm --filter @chhaano/api kipps:check` tests the key, and `pnpm kipps:setup` creates the contact fields. Kipps needs a public URL for its API Functions, so use ngrok or a deploy, and set `PUBLIC_API_ORIGIN` to it for the family link.
+- **Templates:** a message whose template name isn't set is logged on the lead's timeline instead of sent. All names and timers are in [`env.ts`](apps/api/src/env.ts).
+- **One worker only:** set `WORKER_ENABLED=false` on any second copy that shares the database, or buyers get messages twice.
 
 ## Stack
 
 | Layer | Choice |
 |---|---|
-| Web | Next.js (App Router) + TypeScript — `apps/web` |
-| API | Node + Express 5 + TypeScript — `apps/api` |
-| DB | PostgreSQL (Neon) via Prisma 7 |
-| Shared | zod schemas, phone normalisation, junk rules — `packages/shared` |
-| WhatsApp, voice, Contacts | Kipps.AI |
+| Conversation | Kipps.AI: Contacts, WhatsApp agent, voice agent, templates |
+| Web | Next.js 16, TypeScript (`apps/web`), on Vercel |
+| API and worker | Express 5, TypeScript (`apps/api`), on Render |
+| Database | Postgres on Neon, Prisma 7 |
+| Shared rules | Scoring, parsing, zod schemas (`packages/shared`) |
+| Files | Cloudinary, private |
 
-## Run locally
+## License
 
-```bash
-pnpm install
-cp .env.example apps/api/.env        # fill DATABASE_URL (Neon), HOOK_SECRET, Kipps keys
-pnpm --filter @chhaano/api db:deploy  # apply migrations
-pnpm dev:api                          # http://localhost:4000/health
-ngrok http 127.0.0.1:4000 --url=<your-ngrok-domain>  # for the Kipps API Functions; 127.0.0.1, not localhost (ngrok tries ::1 and the API refuses)
-pnpm --filter @chhaano/api kipps:check  # free Kipps credential test
-pnpm --filter @chhaano/api storage:check  # Cloudinary round trip (uploads, reads, deletes a tiny file)
-
-cp apps/web/.env.example apps/web/.env.local   # set SIGNUP_CODE, SESSION_SECRET, SERVER_SECRET
-pnpm dev:web                          # http://localhost:3000, sign up at /signup
-```
-
-Tests: `pnpm test`. The API's database integration tests run with `DB_TESTS=1 pnpm --filter @chhaano/api test` against the `DATABASE_URL` database (they wipe the lead tables, so never point this at production).
-
-## API
-
-| Endpoint | Auth | Purpose |
-|---|---|---|
-| `GET /health` | — | DB ping |
-| `POST /hooks/kipps/ping` | `X-Chhaano-Secret` | 5-sec latency probe for Kipps API Functions |
-| `POST /api/leads` | rate-limited | One lead: validate → normalise → dedupe → Kipps sync |
-| `POST /api/leads/upload` | `X-Server-Secret` | `.csv` / `.xlsx`, deduped inside the file and against the DB |
-| `GET /api/leads`, `GET /api/leads/:id` | `X-Server-Secret` | List with filters; detail with enquiries and event trace |
-| `GET /api/files` | `X-Server-Secret` | Stored files (uploads), newest first, with import stats |
-| `GET /api/files/:id/download` | `X-Server-Secret` | 5-minute signed Cloudinary link to the original file |
-
-Leads without WhatsApp opt-in, and junk leads, are stored but never sent to Kipps.
-
-## File storage: Cloudinary
-
-Every file Chhaano keeps goes to Cloudinary (`apps/api/src/lib/storage.ts`), under `chhaano/<area>/<date>/`. Each uploaded Excel/CSV is saved as a **private** raw file and recorded in the `StoredFile` table, together with its import stats. Lead sheets hold phone numbers, so nothing gets a permanent public URL: `GET /api/files/:id/download` hands out a link that expires in 5 minutes. If Cloudinary is down or not configured, the import still runs and the row keeps `storageError`. Set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET` in `apps/api/.env`.
-
-## Accounts: signup and login
-
-People sign up at `/signup` (name, work email, password, team code) and log in at `/login`. Next.js owns the session; Express owns the users table:
-
-```
-Browser --login cookie--> Next.js (/dashboard, /api/admin/*, Server Actions) --X-Server-Secret--> Express
-```
-
-- **Team code:** every account sees the same team workspace (one broker's leads), so signup needs `SIGNUP_CODE`. Strangers can't create an account; with no code set, signups are closed.
-- **Passwords:** scrypt with a random salt per user (`apps/api/src/lib/password.ts`). Unknown emails still run one scrypt, so response time doesn't reveal who has an account.
-- **Session:** HMAC-signed, httpOnly, SameSite=Lax cookie holding the user id and name, 12 h.
-- **Brute force:** 5 failed logins or wrong team codes lock that IP out for 10 minutes.
-- `proxy.ts` sends logged-out visitors from `/dashboard` to `/login`; pages and routes check the cookie again.
-- Express only answers lead-data and auth routes for callers with `SERVER_SECRET`, which never leaves the servers.
-- The home page and the one-lead form at `/intake` stay public, so judges can add a lead without an account.
-
-Roadmap: a separate workspace per broker, password reset by email, inviting teammates from the dashboard.
-
-## Security
-
-Secrets live only in host env vars (`.env` is git-ignored). The Kipps API key never reaches the browser. Hook calls are checked with a constant-time secret comparison.
+[MIT](LICENSE)
