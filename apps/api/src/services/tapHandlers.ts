@@ -6,7 +6,7 @@ import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { recordConsent } from "./consentService.js";
 import { sendArrivedNotice } from "./escalationService.js";
-import { callOnRequest, openFeedbackCard, pauseVisit, planFeedbackCard } from "./followUpService.js";
+import { callOnRequest, openFeedbackCard, optOut, pauseVisit, planFeedbackCard } from "./followUpService.js";
 
 const FEEDBACK: Partial<Record<BuyerTap, "good" | "ok" | "bad">> = { feedback_good: "good", feedback_ok: "ok", feedback_bad: "bad" };
 
@@ -65,6 +65,9 @@ export async function handleTap(lead: Lead, tap: BuyerTap, at: Date): Promise<vo
       await recordConsent(lead.id, yes ? "updates_optin" : "updates_optout", "buyer_tap", { at: iso });
       return;
     }
+    case "stop":
+      await optOut(lead.id, at);
+      return;
     case "start": {
       // Only after a STOP. The next save scores the lead afresh, so a buyer who came back can reach a rep again.
       const back = await prisma.lead.updateMany({ where: { id: lead.id, stage: "OPTOUT" }, data: { stage: "CONTACTED", tier: null, leadScore: null, whyHot: null, followUpOptIn: null } });

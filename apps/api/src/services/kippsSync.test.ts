@@ -60,6 +60,29 @@ describe("syncLeadToKipps: workflow runs once per lead", () => {
   });
 });
 
+describe("a buyer who said STOP, or turned out junk, after Kipps had them as HOT", () => {
+  const was = { ...lead, tier: "JUNK", whyHot: "Score 85 · visit booked", junkReason: null, visitSlotText: "Sat 26 Dec, 11am", kippsSyncedAt: new Date() };
+  it.each(["OPTOUT", "JUNK"])("%s: the contact loses its hot-lead and visit-booked tags", async (stage) => {
+    db.lead.findUnique.mockResolvedValue({ ...was, stage });
+    await expect(syncLeadToKipps("lead-1", { contactOnly: true })).resolves.toBe("synced");
+    const [body, drop] = k.upsertContact.mock.calls[0] as unknown as [{ tags: string[]; custom_fields: Record<string, unknown> }, string[]];
+    expect(body.tags).toEqual(["chhaano"]);
+    expect(drop).toEqual(expect.arrayContaining(["hot-lead", "visit-booked"]));
+    expect(body.custom_fields).toMatchObject({ stage: stage.toLowerCase(), tier: "Junk" });
+    expect(String(body.custom_fields.why_hot)).not.toContain("Score 85");
+    expect(k.triggerWorkflow).not.toHaveBeenCalled();
+  });
+  it("one Kipps never had stays out", async () => {
+    db.lead.findUnique.mockResolvedValue({ ...was, stage: "OPTOUT", kippsSyncedAt: null });
+    await expect(syncLeadToKipps("lead-1", { contactOnly: true })).resolves.toBe("skipped:junk");
+    expect(k.upsertContact).not.toHaveBeenCalled();
+  });
+  it("only a field refresh gets through, never a full sync", async () => {
+    db.lead.findUnique.mockResolvedValue({ ...was, stage: "OPTOUT" });
+    await expect(syncLeadToKipps("lead-1")).resolves.toBe("skipped:junk");
+  });
+});
+
 describe("retryFailedSyncs: a new lead whose first push to Kipps failed", () => {
   const NOW = new Date("2026-12-16T10:00:00Z");
   const ago = (min: number) => ({ createdAt: new Date(NOW.getTime() - min * 60_000) });

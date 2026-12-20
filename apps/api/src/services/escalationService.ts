@@ -154,10 +154,12 @@ const RECARD_QUIET_MS = 6 * 60 * 60 * 1000;
  * Open an escalation for a HOT lead, once. A lead that already has an open (PENDING) or ACKED one
  * keeps it, so a second qualification save does not send a second card. routine: this save brings no news for
  * the rep, so a card that timed out recently is enough (it still waits in the queue).
+ * news: a handoff, or a visit booked or moved. A call the rep made before it does not cover it: on 20 Dec a buyer
+ * called on 18 Dec was handed off twice and moved their visit, and no rep heard of it.
  */
-export async function openEscalation(leadId: string, opts: { why?: string; afterAck?: boolean; routine?: boolean } = {}): Promise<Escalation | null> {
+export async function openEscalation(leadId: string, opts: { why?: string; afterAck?: boolean; news?: boolean; routine?: boolean } = {}): Promise<Escalation | null> {
   // afterAck: a new reason to call (post-visit feedback) after the rep already called once.
-  const open = await prisma.escalation.findFirst({ where: { leadId, status: { in: opts.afterAck ? ["PENDING"] : ["PENDING", "ACKED"] } } });
+  const open = await prisma.escalation.findFirst({ where: { leadId, status: { in: opts.afterAck || opts.news ? ["PENDING"] : ["PENDING", "ACKED"] } } });
   if (open) {
     // The rep already has a card for this buyer, but not this news (visit feedback and why): send it on the same one.
     if (opts.afterAck) await sendCard(await prisma.escalation.findUniqueOrThrow({ where: { id: open.id }, include: { rep: true, lead: true } }), opts.why);
@@ -233,7 +235,7 @@ export function handoffReason(raw: string | undefined): HandoffReason {
 /**
  * The WhatsApp agent handed the chat to a human (Kipps "Assign to Human Agent"): the buyer asked for a
  * person, got upset, or wants to negotiate. We log it on the timeline and give the rep a card that says
- * why, with the same ack timer as a HOT lead. A lead that already has an open escalation keeps it (its rep
+ * why, with the same ack timer as a HOT lead. A lead whose card still waits for a call keeps it (its rep
  * already has a card); an opted-out lead gets no card.
  */
 export async function handOffToHuman(
@@ -250,7 +252,7 @@ export async function handOffToHuman(
   await prisma.event.create({ data: { leadId, type: "human.handoff", payload: { reason, note: note ?? null, source } } });
   if (lead.stage === "OPTOUT") return { escalationId: null };
   const why = [HANDOFF_TEXT[reason], note].filter(Boolean).join(": ").slice(0, 200);
-  const esc = await openEscalation(leadId, { why });
+  const esc = await openEscalation(leadId, { why, news: true });
   return { escalationId: esc?.id ?? null };
 }
 

@@ -84,7 +84,7 @@ const schema = z.object({
   DEMO_CALL_TO: optional,
   /** Hours after a lead turns WARM that the nurture message goes out. */
   NURTURE_DELAY_HOURS: z.coerce.number().positive().default(72),
-  /** Demo: every follow-up fires this many minutes after it is planned, whatever the visit date. */
+  /** Demo: every follow-up fires this many minutes after it is planned, whatever the visit date. Only "visit ho nahi payi" waits for the real visit time. */
   FOLLOWUP_DEMO_MINUTES: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.coerce.number().positive().optional()),
   /** The project the broker is selling, as the templates quote it. Defaults are the demo placeholders. */
   PROJECT_NAME: z.string().trim().min(1).default("Demo Heights"),

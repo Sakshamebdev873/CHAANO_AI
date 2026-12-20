@@ -143,11 +143,15 @@ export function contactTags(
   extra: readonly string[] = [],
 ): string[] {
   const tags = [KIPPS_CONTACT_TAG];
+  if (lead.stage === "OPTOUT" || lead.stage === "JUNK") return [...new Set([...tags, ...extra])];
   if (lead.tier === "HOT") tags.push("hot-lead");
   if (lead.stage === "VISIT_BOOKED" || lead.visitSlotText || lead.visitSlot) tags.push("visit-booked");
   if (lead.decisionMaker === FAMILY_DECISION) tags.push(FAMILY_TAG);
   return [...new Set([...tags, ...extra])];
 }
+
+/** Tags that say "contact this buyer": taken off the Kipps contact once they say STOP or turn out junk. */
+export const LIVE_TAGS: readonly string[] = ["hot-lead", "visit-booked", FAMILY_TAG];
 
 /** The lead as a Kipps Contact (Contacts REST API). Keys match `KIPPS_CUSTOM_FIELDS`. */
 export function toKippsContact(lead: Lead, extraTags: readonly string[] = []): KippsContactBody {
@@ -164,7 +168,9 @@ export function toKippsContact(lead: Lead, extraTags: readonly string[] = []): K
   if (lead.leadScore !== null) fields.lead_score = lead.leadScore;
   if (lead.tier) fields.tier = lead.tier.charAt(0) + lead.tier.slice(1).toLowerCase();
   if (lead.visitSlotText || lead.visitSlot) fields.visit_slot = lead.visitSlotText ?? lead.visitSlot?.toISOString();
-  if (lead.whyHot) fields.why_hot = lead.whyHot;
+  if (lead.stage === "OPTOUT") fields.why_hot = "Said STOP: do not message or call";
+  else if (lead.stage === "JUNK") fields.why_hot = `Junk: ${lead.junkReason ?? "not a buyer"}`;
+  else if (lead.whyHot) fields.why_hot = lead.whyHot;
 
   const body: KippsContactBody = {
     phone_number: lead.phone,

@@ -7,7 +7,7 @@ import { drain } from "./lib/background.js";
 import { prisma } from "./lib/prisma.js";
 import { kipps } from "./lib/kipps.js";
 import { checkDeliveries } from "./services/deliveryService.js";
-import { ackToken, cardNotReceived, escalateDue } from "./services/escalationService.js";
+import { ackToken, cardNotReceived, escalateDue, handOffToHuman } from "./services/escalationService.js";
 import { env } from "./env.js";
 import { sendDueFollowUps } from "./services/followUpService.js";
 import { weekendSlots } from "./services/familyService.js";
@@ -227,6 +227,39 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
     expect(await prisma.consentRecord.count({ where: { kind: "optin_again", lead: { phone: "+919812340014" } } })).toBe(1);
     // Not opted out: nothing to reopen, even with a START in the chat.
     expect(await reopenIfRestarted("9812340014", async () => new Date())).toBe(false);
+  });
+
+  it("STOP in the chat closes the lead on the next tick, and an older STOP does not undo a START", async () => {
+    await save({ ...HOT, phone: "9812340016" });
+    const now = Date.now();
+    const chat = (...msgs: [string, number][]) => async () => [{ phone: "919812340016", manual: false, messages: msgs.map(([content, min]) => ({ role: "user", content, at: new Date(now - min * 60_000) })) }];
+    const stage = async () => (await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340016" } })).stage;
+    await detectBuyerTaps(new Date(), chat(["STOP", 10], ["START", 5]));
+    expect(await stage()).toBe("VISIT_BOOKED");
+    await detectBuyerTaps(new Date(), chat(["STOP", 10], ["START", 5], ["Mujhe msg mat karo ab", 1]));
+    expect(await stage()).toBe("OPTOUT");
+    expect(await prisma.consentRecord.count({ where: { kind: "optout", lead: { phone: "+919812340016" } } })).toBe(1);
+  });
+
+  it("after the rep called once, a handoff or a moved visit still reaches the rep; a price question does not", async () => {
+    const lead = async () => prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340017" }, include: { escalations: true } });
+    const ack = () => prisma.escalation.updateMany({ where: { lead: { phone: "+919812340017" } }, data: { status: "ACKED", ackedAt: new Date() } });
+    await save({ ...HOT, phone: "9812340017" });
+    await drain();
+    await ack();
+    await save({ ...HOT, phone: "9812340017", notes: "price poocha" });
+    await drain();
+    expect((await lead()).escalations).toHaveLength(1);
+
+    await handOffToHuman((await lead()).id, "asked_human", "insaan se baat karni hai", "agent_line");
+    expect((await lead()).escalations).toHaveLength(2);
+    expect((await lead()).escalations.filter((e) => e.status === "PENDING")).toHaveLength(1);
+    await ack();
+
+    const day = new Date(Date.now() + 9 * 86_400_000).toISOString().slice(0, 10);
+    await save({ ...HOT, phone: "9812340017", visit_slot: `${day}T16:00:00+05:30` });
+    await drain();
+    expect((await lead()).escalations).toHaveLength(3);
   });
 
   it("a zero salary is an answer: the income saved earlier is not used", async () => {

@@ -5,7 +5,7 @@ import { logger } from "../lib/logger.js";
 import { mapLimit } from "../lib/mapLimit.js";
 import { prisma } from "../lib/prisma.js";
 import { sendLeadOpener } from "./followUpService.js";
-import { toKippsContact, toKippsPayload } from "./leadService.js";
+import { LIVE_TAGS, toKippsContact, toKippsPayload } from "./leadService.js";
 
 export type SyncOutcome = "synced" | "skipped:simulated" | "skipped:junk" | "skipped:no_consent" | "skipped:not_configured" | "skipped:missing" | "failed";
 
@@ -15,10 +15,12 @@ const BULK_MIN = 5;
 const errorDetail = (err: unknown) =>
   err instanceof KippsError ? { message: err.message, status: err.status ?? null } : { message: String(err) };
 
-function skipReason(lead: Lead): SyncOutcome | undefined {
+const isClosed = (lead: Pick<Lead, "stage">) => lead.stage === "JUNK" || lead.stage === "OPTOUT";
+
+function skipReason(lead: Lead, allowClosed = false): SyncOutcome | undefined {
   // Synthetic leads from `pnpm simulate` have made-up numbers: they must never reach Kipps or WhatsApp.
   if (lead.isSimulated) return "skipped:simulated";
-  if (lead.stage === "JUNK" || lead.stage === "OPTOUT") return "skipped:junk";
+  if (isClosed(lead) && !allowClosed) return "skipped:junk";
   if (!lead.consentAt) return "skipped:no_consent";
   if (!kipps.isConfigured()) return "skipped:not_configured";
   return undefined;
@@ -35,7 +37,9 @@ export async function syncLeadToKipps(leadId: string, opts: { contactDone?: bool
   const lead = await prisma.lead.findUnique({ where: { id: leadId } });
   if (!lead) return "skipped:missing";
 
-  const skip = skipReason(lead);
+  // Closed, but Kipps still has them as a hot lead: one field refresh takes the tags off. Nothing is sent to the buyer.
+  const closedRefresh = isClosed(lead) && opts.contactOnly && lead.kippsSyncedAt !== null;
+  const skip = skipReason(lead, closedRefresh);
   if (skip) {
     await prisma.event.create({ data: { leadId: lead.id, type: "kipps.skipped", payload: { reason: skip.replace("skipped:", "") } } });
     return skip;
@@ -46,7 +50,7 @@ export async function syncLeadToKipps(leadId: string, opts: { contactDone?: bool
   if (!opts.contactDone) {
     const body = toKippsContact(lead, opts.extraTags);
     try {
-      const result = await kipps.upsertContact(body);
+      const result = await kipps.upsertContact(body, closedRefresh ? LIVE_TAGS : []);
       await prisma.event.create({ data: { leadId: lead.id, type: "kipps.upsert", payload: { request: { ...body }, result: { ...result } } } });
       synced = true;
     } catch (err) {

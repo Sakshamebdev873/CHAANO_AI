@@ -305,10 +305,11 @@ export function templateParams(
 /** When a planned follow-up is due, or null when it should not be planned at all. */
 export function followUpDue(kind: Planned, lead: Pick<Lead, "visitSlot"> & Partial<Pick<Lead, "lastInboundAt" | "createdAt">>, now = new Date()): Date | null {
   const demo = env.FOLLOWUP_DEMO_MINUTES;
-  if (demo) {
-    // Demo: the visit-day sequence fires in order, N minutes apart, whatever the slot says.
+  // Demo: the visit-day sequence fires in order, N minutes apart, whatever the slot says. Not the no-show check:
+  // "aaj ki visit ho nahi payi" minutes after booking a visit for next week is simply wrong, so it keeps the real time.
+  if (demo && kind !== "visit_check") {
     // The reminder says "kal" and visit_day says "aaj", so they must not land together.
-    const step = kind === "visit_day" ? 2 : kind === "visit_check" ? 3 : kind === "visit_feedback" ? 4 : 1;
+    const step = kind === "visit_day" ? 2 : kind === "visit_feedback" ? 4 : 1;
     return new Date(now.getTime() + step * demo * 60_000);
   }
   if (kind === "no_reply_call" || kind === "call_offer") return new Date(now.getTime() + env.NO_REPLY_CALL_MINUTES * 60_000);
@@ -344,12 +345,18 @@ export async function stoppedOnWhatsApp(lead: Lead): Promise<boolean> {
     return false;
   }
   if (!at) return false;
-  const moved = await prisma.lead.updateMany({ where: { id: lead.id, stage: { not: "OPTOUT" } }, data: { stage: "OPTOUT", tier: "JUNK" } });
-  if (moved.count > 0) {
-    await prisma.event.create({ data: { leadId: lead.id, type: "lead.optout", payload: { source: "whatsapp_stop", at: at.toISOString() } } });
-    await recordConsent(lead.id, "optout", "whatsapp_stop", { at: at.toISOString() });
-  }
+  await optOut(lead.id, at);
   return true;
+}
+
+/** The buyer said STOP: close the lead, log it, and take its hot-lead tag off in Kipps, so no campaign there reaches them. */
+export async function optOut(leadId: string, at: Date): Promise<void> {
+  const moved = await prisma.lead.updateMany({ where: { id: leadId, stage: { not: "OPTOUT" } }, data: { stage: "OPTOUT", tier: "JUNK" } });
+  if (moved.count === 0) return;
+  await prisma.event.create({ data: { leadId, type: "lead.optout", payload: { source: "whatsapp_stop", at: at.toISOString() } } });
+  await recordConsent(leadId, "optout", "whatsapp_stop", { at: at.toISOString() });
+  const { refreshKippsContact } = await import("./kippsSync.js");
+  refreshKippsContact(leadId);
 }
 
 /** Send one buyer template now. Every outcome lands on the lead's timeline as template.<outcome>. */

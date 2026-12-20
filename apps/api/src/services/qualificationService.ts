@@ -297,7 +297,7 @@ async function scoreAndPersist(
     return updated;
   })();
   const persisted = written.then(async (updated) => {
-    if (result.tier === "HOT" && stage !== "OPTOUT") await openEscalation(lead.id, { routine: lead.tier === "HOT" && !booking });
+    if (result.tier === "HOT" && stage !== "OPTOUT") await openEscalation(lead.id, { routine: lead.tier === "HOT" && !booking, news: lead.tier !== "HOT" || Boolean(booking) });
     await afterQualification(lead, updated).catch((err) => logger.error({ err, leadId: lead.id }, "follow-up planning failed"));
     // "Pasand nahi aayi" → Riya asked why → this save carries it: the rep's card goes now, with the objection.
     if (q.objection) {

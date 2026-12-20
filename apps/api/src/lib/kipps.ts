@@ -206,12 +206,12 @@ async function findContactByPhone(phone: string): Promise<KippsContact | undefin
   return page.results.find((c) => samePhone(c.phone_number, phone));
 }
 
-async function patchContact(contact: KippsContact, body: KippsContactBody): Promise<UpsertResult> {
+async function patchContact(contact: KippsContact, body: KippsContactBody, dropTags: readonly string[] = []): Promise<UpsertResult> {
   // Keep the contact's original source; only refresh name, tags and fields. A PATCH replaces the tag
   // list, so keep the tags already on the contact (Riya's hot-lead, visit-booked, human-handoff, broker).
   const { phone_number: _phone, source: _source, ...patch } = body;
   if (patch.tags) {
-    const kept = (contact.tags ?? []).map((t) => (typeof t === "string" ? t : t?.name)).filter((t): t is string => Boolean(t));
+    const kept = (contact.tags ?? []).map((t) => (typeof t === "string" ? t : t?.name)).filter((t): t is string => Boolean(t) && !dropTags.includes(t!));
     patch.tags = [...new Set([...patch.tags, ...kept])];
   }
   await request<unknown>(api(`${CONTACTS}${contact.id}/`), { method: "PATCH", body: patch });
@@ -379,9 +379,10 @@ export const kipps = {
    * Search by phone, then PATCH the match or POST a new one. If the POST loses a race
    * with another create (400), search once more and PATCH.
    */
-  upsertContact: async (body: KippsContactBody): Promise<UpsertResult> => {
+  /** dropTags: tags to take off a contact that has them (a buyer who said STOP is no longer "hot-lead"). */
+  upsertContact: async (body: KippsContactBody, dropTags: readonly string[] = []): Promise<UpsertResult> => {
     const existing = await findContactByPhone(body.phone_number);
-    if (existing) return patchContact(existing, body);
+    if (existing) return patchContact(existing, body, dropTags);
     try {
       await request<unknown>(api(CONTACTS), { method: "POST", body });
       return { action: "created" };
@@ -389,7 +390,7 @@ export const kipps = {
       if (!(err instanceof KippsError) || err.status !== 400) throw err;
       const now = await findContactByPhone(body.phone_number);
       if (!now) throw err;
-      return patchContact(now, body);
+      return patchContact(now, body, dropTags);
     }
   },
 

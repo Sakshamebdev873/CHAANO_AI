@@ -27,7 +27,10 @@ export function buyerTapsInChats(chats: readonly KippsChat[], now: Date, maxAgeM
       if (tap) out.push({ phone: phone.e164, tap, at: m.at });
     }
   }
-  return out.sort((a, b) => a.at.getTime() - b.at.getTime());
+  // A STOP they took back with a later START is over: read after the START was handled, it would close the lead again.
+  return out
+    .filter((t) => t.tap !== "stop" || !out.some((o) => o.phone === t.phone && o.tap === "start" && o.at > t.at))
+    .sort((a, b) => a.at.getTime() - b.at.getTime());
 }
 
 const EMAIL = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/i;

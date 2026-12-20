@@ -39,6 +39,12 @@ describe("parseBuyerTap", () => {
   });
 });
 
+describe("STOP", () => {
+  it.each(["STOP", "Button: STOP", "pls stop", "Mujhe msg mat karo ab", "मैसेज मत भेजो"])("%s", (t) => expect(parseBuyerTap(t)).toBe("stop"));
+  it.each(["Brochure mat bhejo, possession kab hai wo batao", "bus stop ke paas hai?"])("%s is not a STOP", (t) => expect(parseBuyerTap(t)).toBeNull());
+  it("turning down a call is not a STOP", () => expect(parseBuyerTap("please don't call me")).toBe("no_call"));
+});
+
 describe("typed text that only looks like a tap", () => {
   it.each(["invite aa gaya", "Email aa gaya thanks", "message aa gaya", "brochure pahunch gaya"])("%s is not an arrival", (t) => expect(parseBuyerTap(t)).toBeNull());
   it.each(["main pahunch gaya", "aa gaya hoon", "site par aa gaye"])("%s is an arrival", (t) => expect(parseBuyerTap(t)).toBe("arrived"));

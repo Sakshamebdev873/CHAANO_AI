@@ -1,3 +1,5 @@
+import { detectDisqualifier } from "./score";
+
 /**
  * The buyer's quick-reply taps on our templates (Kipps logs them as "Button: <label>"), plus a few typed
  * replies that mean the same thing. Kipps does not reliably run Riya's functions, so the worker reads the
@@ -14,6 +16,8 @@ export type BuyerTap =
   | "feedback_bad"
   | "optin_yes"
   | "optin_no"
+  /** "STOP", "msg mat karo": no more messages. */
+  | "stop"
   /** Typed after a STOP: "you may message me again". */
   | "start";
 
@@ -62,6 +66,8 @@ export function parseBuyerTap(content: unknown): BuyerTap | null {
   const exact = BUTTONS[label];
   if (exact) return exact;
   if (isStartText(raw)) return "start";
+  // "please don't call me" turns down the call (below), not the chat.
+  if (!CALL_ME.test(text) && detectDisqualifier(text) === "optout") return "stop";
   if (isButton || text.length > TYPED_MAX) return null;
   if (CALL_ME.test(text)) return NEGATION.test(text) ? "no_call" : LATER.test(text) ? null : "call_me";
   if (ARRIVED.test(text) && !NEGATION.test(text) && !THING.test(text)) return "arrived";

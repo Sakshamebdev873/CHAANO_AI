@@ -87,6 +87,12 @@ describe("upsertContact", () => {
     expect((calls[1]?.body as { tags: string[] }).tags).toEqual(["chhaano", "hot-lead", "visit-booked"]);
   });
 
+  it("takes off the tags it is told to drop, and keeps the rest", async () => {
+    mockFetch({ json: { results: [{ id: "c1", phone_number: "919812345678", tags: [{ id: "t1", name: "hot-lead" }, "human-handoff", "visit-booked"] }] } }, { json: {} });
+    await mod.kipps.upsertContact(body, ["hot-lead", "visit-booked"]);
+    expect((calls[1]?.body as { tags: string[] }).tags).toEqual(["chhaano", "human-handoff"]);
+  });
+
   it("falls back to PATCH when the POST loses a create race (400)", async () => {
     mockFetch(
       { json: { results: [] } },

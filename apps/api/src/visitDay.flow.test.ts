@@ -51,6 +51,18 @@ describe.skipIf(!run)("visit day (db)", { timeout: 30_000 }, () => {
     await prisma.$disconnect();
   });
 
+  it("demo timer: 'visit ho nahi payi' still waits for the visit itself", async () => {
+    Object.assign(env, { FOLLOWUP_DEMO_MINUTES: 2 });
+    const a = slotInDays(3, 11);
+    await save({ name: "Rohit", visit_slot: a.text });
+    const r = await rows();
+    expect(r.visit_check!.dueAt).toEqual(new Date(a.at.getTime() + 60 * 60_000));
+    expect(r.visit_day!.dueAt.getTime()).toBeLessThan(Date.now() + 5 * 60_000);
+    // Everything the demo timer sends, sent: no no-show for a visit three days away.
+    await sendDueFollowUps(new Date(Date.now() + 20 * 60_000));
+    expect(await prisma.event.count({ where: { type: "visit.no_show" } })).toBe(0);
+  });
+
   it("plans the three rows at slot A, and moves all three when the visit moves to B", async () => {
     const a = slotInDays(3, 11);
     await save({ name: "Rohit", visit_slot: a.text });
