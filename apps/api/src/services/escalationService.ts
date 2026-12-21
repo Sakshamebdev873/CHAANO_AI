@@ -156,13 +156,14 @@ const RECARD_QUIET_MS = 6 * 60 * 60 * 1000;
  * the rep, so a card that timed out recently is enough (it still waits in the queue).
  * news: a handoff, or a visit booked or moved. A call the rep made before it does not cover it: on 20 Dec a buyer
  * called on 18 Dec was handed off twice and moved their visit, and no rep heard of it.
+ * visitChanged: this save booked or moved the visit, so a card still waiting for a call names the wrong time.
  */
-export async function openEscalation(leadId: string, opts: { why?: string; afterAck?: boolean; news?: boolean; routine?: boolean } = {}): Promise<Escalation | null> {
+export async function openEscalation(leadId: string, opts: { why?: string; afterAck?: boolean; news?: boolean; routine?: boolean; visitChanged?: boolean } = {}): Promise<Escalation | null> {
   // afterAck: a new reason to call (post-visit feedback) after the rep already called once.
   const open = await prisma.escalation.findFirst({ where: { leadId, status: { in: opts.afterAck || opts.news ? ["PENDING"] : ["PENDING", "ACKED"] } } });
   if (open) {
-    // The rep already has a card for this buyer, but not this news (visit feedback and why): send it on the same one.
-    if (opts.afterAck) await sendCard(await prisma.escalation.findUniqueOrThrow({ where: { id: open.id }, include: { rep: true, lead: true } }), opts.why);
+    // The rep already has a card for this buyer, but not this news (visit feedback and why, a new visit time): send it on the same one.
+    if (opts.afterAck || (opts.visitChanged && open.status === "PENDING")) await sendCard(await prisma.escalation.findUniqueOrThrow({ where: { id: open.id }, include: { rep: true, lead: true } }), opts.why);
     return open;
   }
   if (opts.routine) {

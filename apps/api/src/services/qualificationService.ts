@@ -312,7 +312,7 @@ async function scoreAndPersist(
       await prisma.event.create({ data: { leadId: lead.id, type: "lead.optout", payload: { source: "agent_save", at } } });
       await recordConsent(lead.id, "optout", "whatsapp_stop", { at });
     }
-    if (result.tier === "HOT" && stage !== "OPTOUT") await openEscalation(lead.id, { routine: lead.tier === "HOT" && !booking, news: lead.tier !== "HOT" || Boolean(booking) });
+    if (result.tier === "HOT" && stage !== "OPTOUT") await openEscalation(lead.id, { routine: lead.tier === "HOT" && !booking, news: lead.tier !== "HOT" || Boolean(booking), visitChanged: Boolean(booking) });
     await afterQualification(lead, updated).catch((err) => logger.error({ err, leadId: lead.id }, "follow-up planning failed"));
     // "Pasand nahi aayi" → Riya asked why → this save carries it: the rep's card goes now, with the objection.
     if (q.objection) {

@@ -122,6 +122,7 @@ export const EVENT_TEXT: Record<string, string> = {
   "visit.feedback": "Buyer said how the visit went",
   "visit.feedback_card": "Post-visit card for the rep",
   "visit.objection": "What the buyer did not like",
+  "visit.from_chat": "Visit saved from the chat (the agent confirmed it but did not save it)",
   "arrived.sent": "Rep told the buyer has arrived",
   "arrived.logged": "Arrival note for the rep ready (template not connected yet)",
   "arrived.failed": "Arrival note to the rep failed",
@@ -163,6 +164,7 @@ export function eventDetail(e: LeadDetail["events"][number]): string {
   if (e.type === "human.handoff") return [String(p.reason ?? "").replace(/_/g, " "), p.note].filter(Boolean).map(String).join(" · ");
   if (e.type === "buyer.tap") return String(p.tap ?? "").replace(/_/g, " ");
   if (e.type === "visit.feedback") return FEEDBACK_TEXT[String(p.feedback)] ?? String(p.feedback ?? "");
+  if (e.type === "visit.from_chat") return [p.slot, p.was && `was ${p.was}`].filter(Boolean).join(", ");
   if (e.type === "visit.objection") return String(p.objection ?? "");
   if (e.type === "call.offered") return p.via === "rep_no_ack" ? "no rep called in time" : "buyer did not reply";
   if (e.type.startsWith("consent.") && p.source) return String(p.source).replace(/_/g, " ");

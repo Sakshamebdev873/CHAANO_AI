@@ -6,6 +6,7 @@ import { recoverInterrupted, sendDueFollowUps } from "./services/followUpService
 import { detectHandoffs } from "./services/handoffWatch.js";
 import { detectRepAcks } from "./services/repAckWatch.js";
 import { detectBuyerTaps } from "./services/buyerTapWatch.js";
+import { detectUnsavedVisits } from "./services/visitWatch.js";
 import { kipps, type KippsChat } from "./lib/kipps.js";
 import { pollKippsQualifications } from "./services/kippsPoll.js";
 import { retryFailedSyncs } from "./services/kippsSync.js";
@@ -57,6 +58,13 @@ export function startWorker(): () => void {
         return 0;
       });
       if (taps > 0) logger.info({ taps }, "buyer taps handled");
+
+      // After the taps, so a START has reopened the lead: visits Riya confirmed but never saved.
+      const visits = await detectUnsavedVisits(undefined, kipps.isConfigured() && env.KIPPS_WHATSAPP_AGENT_ID ? loadChats : undefined).catch((err: unknown) => {
+        logger.warn({ err }, "reading agent chats for unsaved visits failed");
+        return 0;
+      });
+      if (visits > 0) logger.info({ visits }, "visits confirmed in the chat saved");
 
       const moved = await escalateDue();
       if (moved > 0) logger.info({ moved }, "escalations moved to backup rep");

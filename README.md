@@ -118,7 +118,7 @@ Kipps.AI is the conversation layer. Chhaano is the system of record around it.
 | **Voice agent** | Hindi call that saves answers through the same scoring | [`kipps.ts`](apps/api/src/lib/kipps.ts) |
 | **Inbox** | The rep takes over the chat after a handoff | – |
 
-**When an agent skips a function.** In testing, Riya sometimes said "note kar liya" without calling the function. So the worker also reads recent chats and acts on what was really said: handoffs ([`handoffWatch.ts`](apps/api/src/services/handoffWatch.ts)), the rep's "Call kar liya" ([`repAckWatch.ts`](apps/api/src/services/repAckWatch.ts)), and the buyer's buttons and STOP ([`buyerTapWatch.ts`](apps/api/src/services/buyerTapWatch.ts)). Whichever path arrives first wins.
+**When an agent skips a function.** In testing, Riya sometimes said "note kar liya" without calling the function. So the worker also reads recent chats and acts on what was really said: handoffs ([`handoffWatch.ts`](apps/api/src/services/handoffWatch.ts)), the rep's "Call kar liya" ([`repAckWatch.ts`](apps/api/src/services/repAckWatch.ts)), the buyer's buttons and STOP ([`buyerTapWatch.ts`](apps/api/src/services/buyerTapWatch.ts)), and visits she confirmed but did not save ([`visitWatch.ts`](apps/api/src/services/visitWatch.ts)). Whichever path arrives first wins.
 
 ## Scoring
 
@@ -162,10 +162,10 @@ The weights are our proposal, not a trained model. A pilot would calibrate them 
 - AI voice call requested from the chat: connected in about 10 seconds and saved the answers
 
 **Tested with a local database, not yet on a phone**
+- Saving a visit Riya confirmed but did not save, and a new rep card when a visit moves.
 - Riya sending the family link in a live chat. The page itself, its questions and its booking work.
 
 **Known gaps**
-- Riya sometimes confirms a changed visit without saving it, so the old slot stays.
 - The voice agent asks for BHK and budget again, even when the chat already has them.
 - One project only. Demo Heights, its brochure and its RERA number are samples.
 - The dashboard's funnel is **simulated**: 500 enquiries → 413 unique buyers → 13 HOT, scored with the same rules. Switch to "Real" for real leads only.
@@ -185,7 +185,7 @@ The weights are our proposal, not a trained model. A pilot would calibrate them 
 | Package | Tests |
 |---|---|
 | `packages/shared`: scoring, phones, dates, Hindi parsing | 301 |
-| `apps/api` | 446, of which 118 need a database |
+| `apps/api` | 467, of which 125 need a database |
 | `apps/web` | 49 |
 
 `pnpm test` skips the database tests. To run them, point `DATABASE_URL` at a **throwaway** Postgres and set `DB_TESTS=1`. They wipe the tables.
