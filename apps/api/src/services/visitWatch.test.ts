@@ -26,6 +26,19 @@ describe("visitClaimsInChats", () => {
     ).toEqual([[...TUE, "2026-12-20T14:53:24.000Z"]]);
   });
 
+  it("a slot asked for again after START counts", () => {
+    expect(
+      claims(
+        ["user", "STOP", "14:50:00"],
+        ["user", "Visit Tuesday 29 December 11am kar do", "14:51:00"],
+        ["assistant", "Slot note kar liya.", "14:51:05"],
+        ["user", "START", "14:52:00"],
+        ["user", "Visit Tuesday 29 December 11am kar do", "14:53:00"],
+        ["assistant", "Slot note kar liya.", "14:53:05"],
+      ),
+    ).toEqual([[...TUE, "2026-12-20T14:53:00.000Z"]]);
+  });
+
   it("'Slot note kar liya' alone means the slot the buyer just named", () => {
     expect(claims(["user", "Visit Tuesday 29 December 11am kar do", "14:53:00"], ["assistant", "Slot note kar liya.", "14:53:05"])).toEqual([[...TUE, "2026-12-20T14:53:00.000Z"]]);
   });
@@ -57,6 +70,8 @@ describe("visitClaimsInChats", () => {
     ["something else noted", [["user", "Tuesday 29 December 11am ko call karo", "14:53:00"], ["assistant", "Theek hai, aapka time note kar liya.", "14:53:05"]]],
     ["a line only seconds old: the save may still be on its way", [["user", "Visit Tuesday 29 December 11am kar do", "14:53:50"], ["assistant", "Slot note kar liya.", "14:53:55"]]],
     ["an old chat", [["user", "Visit Tuesday 29 December 11am kar do", "13:00:00"], ["assistant", "Slot note kar liya.", "13:00:05"]]],
+    // 22 Dec live: asked for during a STOP, booked by the watch 5 min later after START and a new enquiry.
+    ["a slot asked for while the buyer had said STOP, even after START", [["user", "STOP", "14:50:00"], ["assistant", "Theek hai, ab aapko message nahi aayega.", "14:50:03"], ["user", "Visit Tuesday 29 December 11am kar do", "14:51:00"], ["assistant", "Slot note kar liya.", "14:51:05"], ["user", "START", "14:52:00"], ["assistant", "Aapki enquiry phir se shuru ho gayi hai.", "14:52:05"]]],
   ])("ignores %s", (_name, lines) => expect(claims(...lines)).toEqual([]));
 
   it("the last word wins when the buyer changes their mind", () => {

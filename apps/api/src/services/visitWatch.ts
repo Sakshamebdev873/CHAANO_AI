@@ -1,6 +1,6 @@
 import { normalizePhone, qualificationPayloadSchema, romanizeHindi } from "@chhaano/shared";
 import { env } from "../env.js";
-import { kipps, type KippsChat, type KippsChatMessage } from "../lib/kipps.js";
+import { isStartMessage, isStopMessage, kipps, type KippsChat, type KippsChatMessage } from "../lib/kipps.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { datedSlot, parseVisitSlot, slotProblem } from "./followUpService.js";
@@ -80,6 +80,17 @@ function claimIn(msgs: readonly KippsChatMessage[], i: number): Omit<VisitClaim,
   return null;
 }
 
+/** Had the buyer said STOP, with no START since, when they wrote at `at`? Nothing asked for then is booked later. */
+function stoppedAt(msgs: readonly KippsChatMessage[], at: Date): boolean {
+  for (let j = msgs.length - 1; j >= 0; j--) {
+    const m = msgs[j]!;
+    if (m.role !== "user" || m.at >= at) continue;
+    if (isStopMessage(m.content)) return true;
+    if (isStartMessage(m.content)) return false;
+  }
+  return false;
+}
+
 /** Per chat, the last visit Riya confirmed that the buyer had asked for. */
 export function visitClaimsInChats(chats: readonly KippsChat[], now: Date): VisitClaim[] {
   const out: VisitClaim[] = [];
@@ -91,6 +102,7 @@ export function visitClaimsInChats(chats: readonly KippsChat[], now: Date): Visi
       if (age > VISIT_CLAIM_MAX_AGE_MS) break;
       const claim = claimIn(msgs, i);
       if (!claim) continue;
+      if (stoppedAt(msgs, claim.askedAt)) break;
       if (age >= VISIT_CLAIM_GRACE_MS) out.push({ phone: chat.phone, ...claim });
       break;
     }

@@ -280,6 +280,38 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
     expect(await slot()).toBe(day(6));
   });
 
+  it("a visit saved before the STOP watch ran is refused when the chat already has the STOP", async () => {
+    // 22 Dec live: STOP, then "Visit Monday 4pm kar do" 30 s later; the save came 3 s before the watch, so the visit
+    // was booked, Riya said "Slot note kar liya" and the rep got a card for a buyer who had opted out.
+    await save({ ...HOT, phone: "9812340021", visit_slot: undefined, lead_status: "Warm" });
+    const saved = env.KIPPS_WHATSAPP_AGENT_ID;
+    env.KIPPS_WHATSAPP_AGENT_ID = "agent-1";
+    const configured = vi.spyOn(kipps, "isConfigured").mockReturnValue(true);
+    const stop = vi.spyOn(kipps, "buyerStopAt").mockResolvedValue(new Date(Date.now() - 30_000));
+    const upsert = vi.spyOn(kipps, "upsertContact").mockResolvedValue({ action: "updated", contactId: "c-1" } as never);
+    onTestFinished(() => {
+      env.KIPPS_WHATSAPP_AGENT_ID = saved;
+      configured.mockRestore();
+      stop.mockRestore();
+      upsert.mockRestore();
+    });
+    const res = await save({ ...HOT, phone: "9812340021" });
+    expect(res.body.stage).toBe("OPTOUT");
+    expect(res.body.next).toContain("said STOP earlier");
+    const lead = await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340021" }, include: { escalations: true, followUps: true } });
+    expect(lead.visitSlot).toBeNull();
+    expect(lead.escalations).toHaveLength(0);
+    expect(lead.followUps.filter((f) => f.kind.startsWith("visit_"))).toHaveLength(0);
+    expect(await prisma.consentRecord.count({ where: { kind: "optout", leadId: lead.id } })).toBe(1);
+  });
+
+  it("a save with no visit or call does not ask Kipps about a STOP", async () => {
+    const stop = vi.spyOn(kipps, "buyerStopAt");
+    onTestFinished(() => stop.mockRestore());
+    await save({ phone: "9812340022", name: "Neha", budget: "80 lakh" });
+    expect(stop).not.toHaveBeenCalled();
+  });
+
   it("Riya's own optout save is on the consent log", async () => {
     await save({ phone: "9812340019", notes: "STOP" });
     await drain();

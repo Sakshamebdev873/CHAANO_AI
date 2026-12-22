@@ -31,7 +31,7 @@ import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { recordConsent } from "./consentService.js";
 import { openEscalation } from "./escalationService.js";
-import { afterQualification, objectionSaved, datedSlot, parseVisitSlot, rescheduleOpen, slotProblem } from "./followUpService.js";
+import { afterQualification, objectionSaved, datedSlot, parseVisitSlot, rescheduleOpen, slotProblem, stoppedOnWhatsApp } from "./followUpService.js";
 import { refreshKippsContact } from "./kippsSync.js";
 
 export interface SaveResult {
@@ -176,6 +176,22 @@ export async function saveQualification(
   }
 }
 
+/** How long a save waits for Kipps' STOP check. Kipps gives the whole function call 5 s. */
+const STOP_CHECK_MS = 2_000;
+
+/**
+ * The STOP watch reads the chat every 30 s, so a save can land first: on 22 Dec a visit asked for right after a
+ * STOP was booked 3 s before the watch saw it, and the rep got a card for a buyer who had opted out. A save that
+ * would book a visit or a call reads the chat itself. Kipps slow or down: carry on, the watch still closes the lead.
+ */
+async function closedByStop(lead: Lead, q: QualificationPayload, source: Extract<QualSource, "KIPPS_AGENT" | "FAMILY_PAGE">): Promise<Lead> {
+  if (source !== "KIPPS_AGENT" || lead.stage === "OPTOUT" || !(q.visit_slot || q.call_request)) return lead;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), STOP_CHECK_MS)));
+  const stopped = await Promise.race([stoppedOnWhatsApp(lead), late]).finally(() => clearTimeout(timer));
+  return stopped ? prisma.lead.findUniqueOrThrow({ where: { id: lead.id } }) : lead;
+}
+
 /** One flat size, and the project has none of it. */
 const onlyAsked = (bhk: string | null | undefined) => Boolean(bhk && /^\D*\d\D*$/.test(bhk) && !unitFor(bhk));
 
@@ -186,7 +202,9 @@ async function scoreAndPersist(
   release: (work: Promise<unknown>) => void,
   source: Extract<QualSource, "KIPPS_AGENT" | "FAMILY_PAGE">,
 ): Promise<{ result: SaveResult; persisted: Promise<void> }> {
-  const { lead, created } = await findOrCreateLead(e164, input);
+  const found = await findOrCreateLead(e164, input);
+  const { created } = found;
+  const lead = await closedByStop(found.lead, input, source);
   // "4 BHK ka price?" from a 3 BHK buyer is a question about a flat we don't have, not a new wish.
   const q = lead.bhk && onlyAsked(input.bhk) ? { ...input, bhk: undefined } : input;
 
