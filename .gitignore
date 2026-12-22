@@ -12,3 +12,6 @@ apps/api/src/generated/
 
 # Local one-off scripts (may hold personal test data)
 apps/api/src/scripts/_*.ts
+
+# Kipps agent dumps (phone numbers, full prompt)
+apps/api/agent.json

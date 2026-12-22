@@ -7,6 +7,7 @@ import { ZodError } from "zod";
 import { env } from "./env.js";
 import { logger } from "./lib/logger.js";
 import { authRouter } from "./routes/auth.js";
+import { brochureRouter } from "./routes/brochure.js";
 import { escalationsRouter } from "./routes/escalations.js";
 import { familyRouter } from "./routes/family.js";
 import { filesRouter } from "./routes/files.js";
@@ -37,6 +38,7 @@ export function createApp() {
   app.use(statsRouter);
   app.use(workspaceRouter);
   app.use(familyRouter);
+  app.use(brochureRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: "not_found" });

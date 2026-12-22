@@ -95,6 +95,8 @@ const schema = z.object({
   PROJECT_MAP_URL: z.string().trim().min(1).default("https://maps.google.com/?q=Wakad"),
   PROJECT_POSSESSION: z.string().trim().min(1).default("Dec 2028"),
   PROJECT_PAYMENT_PLAN: z.string().trim().min(1).default("10:80:10 plan, booking pe sirf 10%"),
+  /** Where GET /brochure sends the buyer: the public PDF in Cloudinary. */
+  PROJECT_BROCHURE_URL: z.string().trim().url().default("https://res.cloudinary.com/dappm3dyi/raw/upload/v1797433693/chhaano-public/demo-heights/demo-heights-brochure.pdf"),
   /** Minutes a rep has to tap "Call kar liya" before the backup rep gets the card. Demo: 2. */
   ESCALATION_MINUTES: z.coerce.number().positive().default(15),
   /**
