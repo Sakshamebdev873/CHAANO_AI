@@ -79,6 +79,8 @@ export interface FunnelStats {
   visits: { booked: number; attended: number; noShow: number; feedback: { good: number; ok: number; bad: number } };
   /** Median seconds from enquiry to our first WhatsApp. */
   speedToLead: { medianSeconds: number | null; count: number };
+  /** Riya's replies that were Kipps' error line in the last 30 minutes (agent LLM key or quota). */
+  riya?: { failedReplies: number; lastErrorAt: string | null };
   updatedAt: string;
 }
 

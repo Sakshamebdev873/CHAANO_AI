@@ -53,6 +53,33 @@ async function noteBuyerEmails(chats: readonly KippsChat[], now: Date): Promise<
   }
 }
 
+/** What Kipps sends in Riya's place when her LLM call fails (bad key, quota): the buyer got no answer. */
+export const AGENT_ERROR_TEXT = /couldn['’]t process your request due to a technical error/i;
+
+/**
+ * Riya's failed replies, one `riya.error` event per reply on the lead's timeline. On 22 Dec Kipps' own key ran out
+ * of quota and every buyer got that line for 20 minutes while nothing here noticed. The dashboard now shows it.
+ */
+export async function noteAgentErrors(chats: readonly KippsChat[], now: Date): Promise<number> {
+  let found = 0;
+  for (const chat of chats) {
+    const phone = normalizePhone(chat.phone);
+    if (!phone.ok) continue;
+    const failed = chat.messages.filter((m) => m.role === "assistant" && now.getTime() - m.at.getTime() <= BUYER_TAP_MAX_AGE_MS && AGENT_ERROR_TEXT.test(String(m.content ?? "")));
+    if (failed.length === 0) continue;
+    const lead = await prisma.lead.findUnique({ where: { phone: phone.e164 }, select: { id: true, isSimulated: true } });
+    if (!lead || lead.isSimulated) continue;
+    for (const m of failed) {
+      const at = m.at.toISOString();
+      if (await prisma.event.findFirst({ where: { leadId: lead.id, type: "riya.error", payload: { path: ["at"], equals: at } }, select: { id: true } })) continue;
+      await prisma.event.create({ data: { leadId: lead.id, type: "riya.error", payload: { at } } });
+      logger.error({ leadId: lead.id, at }, "Riya answered a buyer with Kipps' error message: check the agent's LLM key and quota");
+      found++;
+    }
+  }
+  return found;
+}
+
 /** The email the buyer gave last, if any. */
 export async function latestBuyerEmail(leadId: string): Promise<string | undefined> {
   const e = await prisma.event.findFirst({ where: { leadId, type: "buyer.email" }, orderBy: { createdAt: "desc" }, select: { payload: true } });
@@ -72,6 +99,7 @@ export async function detectBuyerTaps(now = new Date(), loadChats?: () => Promis
   }
   const chats = await loadChats();
   await noteBuyerEmails(chats, now).catch((err: unknown) => logger.warn({ err }, "reading buyer emails failed"));
+  await noteAgentErrors(chats, now).catch((err: unknown) => logger.warn({ err }, "reading Riya's errors failed"));
   const taps = buyerTapsInChats(chats, now);
   if (taps.length === 0) return 0;
   const reps = new Set((await prisma.rep.findMany({ select: { phone: true } })).map((r) => r.phone));

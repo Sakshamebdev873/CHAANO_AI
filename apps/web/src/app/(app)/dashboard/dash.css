@@ -372,6 +372,11 @@ body:has(.dash) > header {
 .dash-err {
   color: var(--color-stop);
 }
+.dash-alert {
+  padding: 14px 18px;
+  border-color: var(--color-stop);
+  color: var(--color-stop);
+}
 .dash-grid {
   display: grid;
   gap: 16px;

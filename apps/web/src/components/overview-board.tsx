@@ -76,6 +76,19 @@ export function OverviewBoard() {
         </p>
       </div>
 
+      {s?.riya && s.riya.failedReplies > 0 ? (
+        <div role="alert" className="dash-c dash-alert">
+          <p className="font-medium">
+            Riya is failing: {nf.format(s.riya.failedReplies)} buyer{s.riya.failedReplies === 1 ? "" : "s"} got Kipps&apos; &quot;technical error&quot; reply in the
+            last 30 minutes
+            {s.riya.lastErrorAt ? `, last at ${new Date(s.riya.lastErrorAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" })}` : ""}.
+          </p>
+          <p className="mt-1 text-[13px]">
+            Check the WhatsApp agent in Kipps: its LLM key and quota (AI → Model → API key). Those buyers need a reply by hand.
+          </p>
+        </div>
+      ) : null}
+
       <section className="dash-c dash-kpis dash-in" aria-label="Key numbers">
         {kpis.map(([label, value, note]) => (
           <div key={label} className="dash-kpi">

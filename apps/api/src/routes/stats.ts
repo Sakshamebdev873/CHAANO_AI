@@ -6,6 +6,9 @@ import { requireServer } from "../middleware/auth.js";
 
 export const statsRouter = Router();
 
+/** Riya's failed replies count toward the dashboard warning for this long. */
+const RIYA_ERROR_WINDOW_MS = 30 * 60_000;
+
 const query = z.object({ scope: z.enum(["all", "real", "simulated"]).default("all") });
 
 /**
@@ -17,7 +20,7 @@ statsRouter.get("/api/stats/funnel", requireServer, async (req, res) => {
   const where: Prisma.LeadWhereInput = scope === "all" ? {} : { isSimulated: scope === "simulated" };
   const sim = scope === "all" ? Prisma.empty : Prisma.sql`AND "isSimulated" = ${scope === "simulated"}`;
 
-  const [totals, tiers, stages, bySource, byReason, escalations, ackTimes, visits, firstReplies] = await Promise.all([
+  const [totals, tiers, stages, bySource, byReason, escalations, ackTimes, visits, firstReplies, riyaErrors] = await Promise.all([
     prisma.lead.aggregate({ where, _count: { _all: true }, _sum: { enquiryCount: true } }),
     prisma.lead.groupBy({ by: ["tier"], where, _count: { _all: true } }),
     prisma.lead.groupBy({ by: ["stage"], where, _count: { _all: true } }),
@@ -37,6 +40,8 @@ statsRouter.get("/api/stats/funnel", requireServer, async (req, res) => {
     visitFunnel(where),
     // Not buyers who wrote to us first: they were "answered" the moment we knew them, which made the median 0 s.
     prisma.lead.findMany({ where: { ...where, firstContactAt: { not: null }, NOT: { events: { some: { type: "lead.created", payload: { path: ["via"], equals: "save_qualification" } } } } }, select: { createdAt: true, firstContactAt: true }, take: 2000 }),
+    // Riya answering with Kipps' error line (bad LLM key or quota), whatever the scope: the agent is shared.
+    prisma.event.findMany({ where: { type: "riya.error", createdAt: { gte: new Date(Date.now() - RIYA_ERROR_WINDOW_MS) } }, orderBy: { createdAt: "desc" }, select: { createdAt: true }, take: 100 }),
   ]);
 
   const tierCount = (t: string | null) => tiers.find((x) => x.tier === t)?._count._all ?? 0;
@@ -71,6 +76,7 @@ statsRouter.get("/api/stats/funnel", requireServer, async (req, res) => {
     escalations: { pending: escCount("PENDING"), escalated: escCount("ESCALATED"), acked: escCount("ACKED"), medianAckMinutes: median },
     visits,
     speedToLead: speedToLead(firstReplies),
+    riya: { failedReplies: riyaErrors.length, lastErrorAt: riyaErrors[0]?.createdAt.toISOString() ?? null },
     updatedAt: new Date().toISOString(),
   });
 });

@@ -552,8 +552,19 @@ export function callHeldUntil(now = new Date()): Date | null {
  * Did the buyer reply since `since`? Our stage moving past CONTACTED means Riya saved answers. Before that,
  * Kipps' conversation shows any message the buyer sent ("Haan, details bhejo" too). Null = could not tell.
  */
+/** A failed Kipps reply check is tried again this often, this many times in all, before the offer is dropped. */
+const REPLY_CHECK_TRIES = 3;
+const REPLY_RETRY_MS = 5 * 60_000;
+
 async function buyerReplied(lead: Lead, since: Date): Promise<boolean | null> {
   if (lead.stage !== "CONTACTED") return true;
+  // Our own records first: a tap, or a save by Riya, since then means the buyer answered. No need to ask Kipps.
+  if (lead.lastInboundAt && lead.lastInboundAt >= since) return true;
+  const ours = await prisma.event.findFirst({
+    where: { leadId: lead.id, createdAt: { gte: since }, OR: [{ type: "buyer.tap" }, { type: "qual.saved", payload: { path: ["source"], equals: "KIPPS_AGENT" } }] },
+    select: { id: true },
+  });
+  if (ours) return true;
   try {
     const last = await kipps.lastBuyerMessageAt(lead.phone);
     return Boolean(last && last.getTime() >= since.getTime());
@@ -754,6 +765,15 @@ async function runFollowUp(f: FollowUp & { lead: Lead }, now: Date): Promise<boo
   if (f.kind === "call_offer" || f.kind === "no_reply_call") {
     // Only for a buyer who never answered. Could not check = do not send either.
     const replied = await buyerReplied(lead, f.createdAt);
+    if (replied === null) {
+      // Kipps slow or down: ask again in a few minutes rather than lose the offer (22 Dec: one failed check dropped it).
+      const tries = Number(/^reply_check_retry:(\d+)$/.exec(f.error ?? "")?.[1] ?? 0) + 1;
+      if (tries < REPLY_CHECK_TRIES) {
+        await prisma.followUp.update({ where: { id: f.id }, data: { status: "PENDING", dueAt: new Date(now.getTime() + REPLY_RETRY_MS), error: `reply_check_retry:${tries}` } });
+        await prisma.event.create({ data: { leadId: lead.id, type: "followup.delayed", payload: { kind: f.kind, reason: "reply_check_failed", try: tries } } });
+        return false;
+      }
+    }
     if (replied !== false) {
       const reason = replied ? "buyer_replied" : "reply_check_failed";
       await prisma.followUp.update({ where: { id: f.id }, data: { status: "SKIPPED", error: reason } });

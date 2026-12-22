@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { KippsChat } from "../lib/kipps.js";
 import { prisma } from "../lib/prisma.js";
-import { buyerTapsInChats, detectBuyerTaps } from "./buyerTapWatch.js";
+import { buyerTapsInChats, detectBuyerTaps, noteAgentErrors } from "./buyerTapWatch.js";
 
 const NOW = new Date("2026-12-17T12:00:00Z");
 
@@ -43,6 +43,26 @@ describe.skipIf(!run)("detectBuyerTaps (db)", { timeout: 30_000 }, () => {
   });
   afterAll(async () => {
     await prisma.$disconnect();
+  });
+
+  it("Riya's Kipps error reply goes on the lead's timeline once; old ones and simulated leads are ignored", async () => {
+    const lead = await prisma.lead.create({ data: { phone: "+919812340021" } });
+    await prisma.lead.create({ data: { phone: "+919812340022", isSimulated: true } });
+    const err = "Sorry, we couldn't process your request due to a technical error. Please try again later.";
+    const chats = [
+      chat("919812340021", [
+        ["user", "Hi, 3 BHK ka price kya hai?", "2026-12-17T11:50:00Z"],
+        ["assistant", err, "2026-12-17T11:50:04Z"],
+        ["assistant", err, "2026-12-17T08:00:00Z"], // 4 h old
+        ["user", err, "2026-12-17T11:51:00Z"], // the buyer pasting it is not Riya failing
+      ]),
+      chat("919812340022", [["assistant", err, "2026-12-17T11:52:00Z"]]),
+    ];
+    expect(await noteAgentErrors(chats, NOW)).toBe(1);
+    expect(await noteAgentErrors(chats, NOW)).toBe(0);
+    const e = await prisma.event.findMany({ where: { type: "riya.error" } });
+    expect(e).toHaveLength(1);
+    expect(e[0]).toMatchObject({ leadId: lead.id, payload: { at: "2026-12-17T11:50:04.000Z" } });
   });
 
   it("handles the same tap once, even when read on two ticks", async () => {

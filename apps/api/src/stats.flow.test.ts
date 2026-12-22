@@ -30,6 +30,16 @@ describe.skipIf(!run)("visit funnel (db)", { timeout: 30_000 }, () => {
     await prisma.$disconnect();
   });
 
+  it("Riya's failed replies in the last 30 minutes show; older ones don't", async () => {
+    const l = await prisma.lead.create({ data: { phone: "+919812345011" } });
+    const ok = await request(createApp()).get("/api/stats/funnel").set({ "X-Server-Secret": "test-server-secret" });
+    expect(ok.body.riya).toEqual({ failedReplies: 0, lastErrorAt: null });
+    await prisma.event.create({ data: { leadId: l.id, type: "riya.error", payload: {}, createdAt: new Date(Date.now() - 45 * 60_000) } });
+    const recent = await prisma.event.create({ data: { leadId: l.id, type: "riya.error", payload: {} } });
+    const res = await request(createApp()).get("/api/stats/funnel?scope=simulated").set({ "X-Server-Secret": "test-server-secret" });
+    expect(res.body.riya).toEqual({ failedReplies: 1, lastErrorAt: recent.createdAt.toISOString() });
+  });
+
   it("booked → attended → no-show → feedback, and speed to lead", async () => {
     const c = new Date("2026-12-17T10:00:00Z");
     const at = (s: number) => new Date(c.getTime() + s * 1000);

@@ -51,6 +51,68 @@ describe.skipIf(!run)("call only on request (db)", { timeout: 30_000 }, () => {
     expect(logged.payload).toMatchObject({ kind: "call_offer", params: ["Asha", env.PROJECT_NAME] });
   });
 
+  it("Kipps can't be read: tried again in 5 minutes, dropped only after the third failure", async () => {
+    const l = await lead();
+    const row = await prisma.followUp.create({ data: { leadId: l.id, kind: "call_offer", dueAt: new Date(Date.now() - 1000) } });
+    const configured = vi.spyOn(kipps, "isConfigured").mockReturnValue(true);
+    const last = vi.spyOn(kipps, "lastBuyerMessageAt").mockRejectedValue(new Error("Kipps request failed: timeout"));
+    try {
+      const now = new Date();
+      expect(await sendDueFollowUps(now)).toBe(0);
+      let f = await prisma.followUp.findUniqueOrThrow({ where: { id: row.id } });
+      expect(f).toMatchObject({ status: "PENDING", error: "reply_check_retry:1" });
+      expect(f.dueAt.getTime() - now.getTime()).toBe(5 * 60_000);
+
+      await sendDueFollowUps(new Date(now.getTime() + 6 * 60_000));
+      f = await prisma.followUp.findUniqueOrThrow({ where: { id: row.id } });
+      expect(f).toMatchObject({ status: "PENDING", error: "reply_check_retry:2" });
+
+      await sendDueFollowUps(new Date(now.getTime() + 12 * 60_000));
+      f = await prisma.followUp.findUniqueOrThrow({ where: { id: row.id } });
+      expect(f).toMatchObject({ status: "SKIPPED", error: "reply_check_failed" });
+    } finally {
+      configured.mockRestore();
+      last.mockRestore();
+    }
+    const t = await types(l.id);
+    expect(t.filter((x) => x === "followup.delayed")).toHaveLength(2);
+    expect(t).not.toContain("call.offered");
+  });
+
+  it("Kipps fails once, then reads fine: the offer still goes", async () => {
+    const l = await lead();
+    const row = await prisma.followUp.create({ data: { leadId: l.id, kind: "call_offer", dueAt: new Date(Date.now() - 1000) } });
+    const configured = vi.spyOn(kipps, "isConfigured").mockReturnValue(true);
+    const last = vi.spyOn(kipps, "lastBuyerMessageAt").mockRejectedValueOnce(new Error("timeout")).mockResolvedValue(null);
+    try {
+      const now = new Date();
+      expect(await sendDueFollowUps(now)).toBe(0);
+      expect(await sendDueFollowUps(new Date(now.getTime() + 6 * 60_000))).toBe(1);
+    } finally {
+      configured.mockRestore();
+      last.mockRestore();
+    }
+    expect(await types(l.id)).toContain("call.offered");
+    expect((await prisma.followUp.findUniqueOrThrow({ where: { id: row.id } })).error).toBeNull();
+  });
+
+  it("a tap on our own timeline counts as a reply: no offer, Kipps not even asked", async () => {
+    const l = await lead();
+    await prisma.followUp.create({ data: { leadId: l.id, kind: "call_offer", dueAt: new Date(Date.now() - 1000) } });
+    await prisma.event.create({ data: { leadId: l.id, type: "buyer.tap", payload: { tap: "details" } } });
+    const configured = vi.spyOn(kipps, "isConfigured").mockReturnValue(true);
+    const last = vi.spyOn(kipps, "lastBuyerMessageAt").mockResolvedValue(null);
+    try {
+      expect(await sendDueFollowUps()).toBe(0);
+      expect(last).not.toHaveBeenCalled();
+    } finally {
+      configured.mockRestore();
+      last.mockRestore();
+    }
+    const skipped = await prisma.event.findFirstOrThrow({ where: { leadId: l.id, type: "followup.skipped" } });
+    expect(skipped.payload).toMatchObject({ kind: "call_offer", reason: "buyer_replied" });
+  });
+
   it("the buyer taps 'Haan, call karo': consent logged, the call goes (logged: no voicebot in tests)", async () => {
     const l = await lead();
     await handleTap(l, "call_me", new Date());
