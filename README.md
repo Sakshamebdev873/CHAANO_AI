@@ -9,7 +9,7 @@
 | **Website** | https://chhaano-sigma.vercel.app |
 | **Dashboard** | https://chhaano-sigma.vercel.app/dashboard (login needed: it shows buyers' phone numbers) |
 | **API status** | https://chaano-ai.onrender.com/health |
-| **Demo video** | ADD-VIDEO-LINK-HERE (5 min walkthrough) |
+| **Demo video** | https://youtu.be/aMpp336ksKg (5 min walkthrough, live run on 22 Dec) |
 
 > [!IMPORTANT]
 > **Judges: the demo login for the dashboard is in our hackathon submission form.** It is kept out of this public repo because the dashboard shows buyers' phone numbers and can send WhatsApp messages.
