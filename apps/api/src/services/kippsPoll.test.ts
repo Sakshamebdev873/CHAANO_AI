@@ -10,6 +10,7 @@ Object.assign(process.env, {
 
 const db = vi.hoisted(() => ({
   qualification: { findFirst: vi.fn(), findMany: vi.fn() },
+  lead: { findUnique: vi.fn() },
 }));
 const k = vi.hoisted(() => ({ isConfigured: () => true, listCampaignLeads: vi.fn() }));
 const save = vi.hoisted(() => ({ saveQualification: vi.fn() }));
@@ -33,6 +34,7 @@ const pollRow = (at: string) => ({ createdAt: new Date(at), fields: { via: "kipp
 beforeEach(() => {
   vi.clearAllMocks();
   db.qualification.findFirst.mockResolvedValue(null); // no earlier poll row with this hash
+  db.lead.findUnique.mockResolvedValue({ createdAt: new Date("2026-12-14T00:00:00Z") });
   save.saveQualification.mockResolvedValue({ result: {}, persisted: Promise.resolve() });
 });
 
@@ -64,7 +66,7 @@ describe("pollKippsQualifications", () => {
 
   it("one lead that fails to save does not stop the others", async () => {
     k.listCampaignLeads.mockResolvedValue({
-      leads: [kippsLead("+919812345678", null), kippsLead("+919812345679", null)],
+      leads: [kippsLead("+919812345678", "2026-12-15T05:00:00"), kippsLead("+919812345679", "2026-12-15T05:00:00")],
       hasMore: false,
     });
     db.qualification.findMany.mockResolvedValue([]);
@@ -72,5 +74,27 @@ describe("pollKippsQualifications", () => {
       .mockResolvedValueOnce({ result: {}, persisted: Promise.reject(new Error("db down")) })
       .mockResolvedValueOnce({ result: {}, persisted: Promise.resolve() });
     await expect(pollKippsQualifications()).resolves.toEqual({ seen: 2, saved: 1 });
+  });
+
+  it("skips a result from before the lead was created (an old chat with the same number)", async () => {
+    k.listCampaignLeads.mockResolvedValue({ leads: [kippsLead("+919812345678", "2026-12-15T05:00:00")], hasMore: false });
+    db.qualification.findMany.mockResolvedValue([]);
+    db.lead.findUnique.mockResolvedValue({ createdAt: new Date("2026-12-22T10:40:00Z") });
+    await expect(pollKippsQualifications()).resolves.toEqual({ seen: 1, saved: 0 });
+    expect(save.saveQualification).not.toHaveBeenCalled();
+  });
+
+  it("never brings back a lead that is gone", async () => {
+    k.listCampaignLeads.mockResolvedValue({ leads: [kippsLead("+919812345678", "2026-12-15T05:00:00")], hasMore: false });
+    db.qualification.findMany.mockResolvedValue([]);
+    db.lead.findUnique.mockResolvedValue(null);
+    await expect(pollKippsQualifications()).resolves.toEqual({ seen: 1, saved: 0 });
+    expect(save.saveQualification).not.toHaveBeenCalled();
+  });
+
+  it("skips a result with no step time: it can't be told apart from an old one", async () => {
+    k.listCampaignLeads.mockResolvedValue({ leads: [kippsLead("+919812345678", null)], hasMore: false });
+    db.qualification.findMany.mockResolvedValue([]);
+    await expect(pollKippsQualifications()).resolves.toEqual({ seen: 1, saved: 0 });
   });
 });

@@ -59,8 +59,13 @@ export async function pollKippsQualifications(): Promise<{ seen: number; saved: 
       seen++;
       const hash = fingerprint(l);
       try {
+        // Only a result for the lead we have now. Kipps keeps old campaign entries per number: read after a reset
+        // or a new enquiry, one booked a 3-day-old visit and the poll brought a deleted lead back (22 Dec).
+        const ranAt = kippsTime(l.last_executed_at);
+        const lead = await prisma.lead.findUnique({ where: { phone: phone.e164 }, select: { createdAt: true } });
+        if (!lead || !ranAt || ranAt < lead.createdAt) continue;
         if (await alreadySeen(phone.e164, hash)) continue;
-        if (await webhookCovered(phone.e164, kippsTime(l.last_executed_at))) continue;
+        if (await webhookCovered(phone.e164, ranAt)) continue;
 
         const params = (l.lead_status_params ?? {}) as Record<string, unknown>;
         const parsed = qualificationPayloadSchema.safeParse({ ...params, phone: phone.e164, lead_status: l.lead_status });

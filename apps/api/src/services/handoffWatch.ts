@@ -104,6 +104,8 @@ export async function detectHandoffs(now = new Date(), loadChats?: () => Promise
     const fromWords = h.source === "buyer_words";
     const work = serialize(e164, async () => {
       const existing = await prisma.lead.findUnique({ where: { phone: e164 } });
+      // A line from an old chat with the same number, before this lead was created, is not about this lead.
+      if (existing && h.at < existing.createdAt) return false;
       // From the buyer's words alone: once per lead in HANDOFF_MAX_AGE_MS, so asking again while waiting
       // ("kab baat hogi insaan se?") doesn't send the rep a second card.
       if (existing && (fromWords ? await handoffSince(existing.id, new Date(now.getTime() - HANDOFF_MAX_AGE_MS)) : await recentHandoff(existing.id, h.at))) return false;

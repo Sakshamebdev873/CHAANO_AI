@@ -144,7 +144,7 @@ export async function detectUnsavedVisits(now = new Date(), loadChats?: () => Pr
     try {
       const lead = await prisma.lead.findUnique({ where: { phone: phone.e164 } });
       if (lead) {
-        if (lead.isSimulated || lead.stage === "OPTOUT" || lead.stage === "JUNK") continue;
+        if (lead.isSimulated || lead.stage === "OPTOUT" || lead.stage === "JUNK" || c.askedAt < lead.createdAt) continue;
         if (lead.visitSlot?.getTime() === c.visitAt.getTime() || (await visitChangedSince(lead.id, c.askedAt))) continue;
         const done = await prisma.event.findFirst({ where: { leadId: lead.id, type: "visit.from_chat", payload: { path: ["at"], equals: c.at.toISOString() } }, select: { id: true } });
         if (done) continue;

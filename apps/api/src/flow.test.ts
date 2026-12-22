@@ -231,6 +231,8 @@ describe.skipIf(!run)("qualification flow (db)", { timeout: 30_000 }, () => {
 
   it("STOP in the chat closes the lead on the next tick, and an older STOP does not undo a START", async () => {
     await save({ ...HOT, phone: "9812340016" });
+    // The lead is older than the chat below: taps from before a lead was created are ignored.
+    await prisma.lead.update({ where: { phone: "+919812340016" }, data: { createdAt: new Date(Date.now() - 3_600_000) } });
     const now = Date.now();
     const chat = (...msgs: [string, number][]) => async () => [{ phone: "919812340016", manual: false, messages: msgs.map(([content, min]) => ({ role: "user", content, at: new Date(now - min * 60_000) })) }];
     const stage = async () => (await prisma.lead.findUniqueOrThrow({ where: { phone: "+919812340016" } })).stage;

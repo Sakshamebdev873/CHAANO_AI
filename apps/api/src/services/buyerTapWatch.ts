@@ -80,7 +80,9 @@ export async function detectBuyerTaps(now = new Date(), loadChats?: () => Promis
     if (reps.has(t.phone)) continue;
     try {
       const lead = await prisma.lead.findUnique({ where: { phone: t.phone } });
-      if (!lead || lead.isSimulated) continue;
+      // A tap from before this lead existed belongs to an old chat with the same number (22 Dec: an old
+      // "call me" rang the buyer as soon as a new enquiry was saved).
+      if (!lead || lead.isSimulated || t.at < lead.createdAt) continue;
       const at = t.at.toISOString();
       const seen = await prisma.event.findFirst({
         where: { leadId: lead.id, type: "buyer.tap", AND: [{ payload: { path: ["tap"], equals: t.tap } }, { payload: { path: ["at"], equals: at } }] },

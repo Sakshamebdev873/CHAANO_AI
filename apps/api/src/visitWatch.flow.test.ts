@@ -53,7 +53,11 @@ describe.skipIf(!run)("visits confirmed in the chat (db)", { timeout: 30_000 }, 
     await prisma.$disconnect();
   });
   /** As if every earlier save happened long before the chat lines. */
-  const longAgo = () => prisma.event.updateMany({ data: { createdAt: new Date(Date.now() - 3_600_000) } });
+  // Saved an hour ago: the lead and its events are older than the chat lines the watch reads.
+  const longAgo = async () => {
+    await prisma.event.updateMany({ data: { createdAt: new Date(Date.now() - 3_600_000) } });
+    await prisma.lead.updateMany({ data: { createdAt: new Date(Date.now() - 3_600_000) } });
+  };
 
   it("a moved visit Riya did not save is saved, once", async () => {
     await save({ name: "Rohit", visit_slot: "Sunday 5:30pm" });
@@ -65,6 +69,12 @@ describe.skipIf(!run)("visits confirmed in the chat (db)", { timeout: 30_000 }, 
     const saves = await prisma.qualification.count();
     expect(await watch(chats)).toBe(0);
     expect(await prisma.qualification.count()).toBe(saves);
+  });
+
+  it("a visit Riya confirmed before this lead was created is not saved (an old chat with the same number)", async () => {
+    await save({ name: "Rohit" });
+    expect(await watch(claimed("Tuesday 11am", 25_000))).toBe(0);
+    expect((await lead()).visitSlot).toBeNull();
   });
 
   it("a first visit from a buyer we never saved", async () => {
@@ -97,6 +107,7 @@ describe.skipIf(!run)("visits confirmed in the chat (db)", { timeout: 30_000 }, 
 
   it("a save that fails is tried again on the next tick", async () => {
     await save({ name: "Rohit" });
+    await longAgo();
     const chats = claimed("Tuesday 11am");
     const spy = vi.spyOn(prisma, "$transaction").mockRejectedValueOnce(new Error("db blip"));
     expect(await watch(chats)).toBe(0);

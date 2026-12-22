@@ -46,7 +46,7 @@ describe.skipIf(!run)("detectBuyerTaps (db)", { timeout: 30_000 }, () => {
   });
 
   it("handles the same tap once, even when read on two ticks", async () => {
-    const lead = await prisma.lead.create({ data: { phone: "+919812340011" } });
+    const lead = await prisma.lead.create({ data: { phone: "+919812340011", createdAt: new Date("2026-12-17T11:00:00Z") } });
     const chats = [chat("919812340011", [["user", "Button: Nahi, abhi nahi", "2026-12-17T11:55:00Z"]])];
     expect(await detectBuyerTaps(NOW, async () => chats)).toBe(1);
     expect(await detectBuyerTaps(NOW, async () => chats)).toBe(0);
@@ -64,6 +64,13 @@ describe.skipIf(!run)("detectBuyerTaps (db)", { timeout: 30_000 }, () => {
       chat("919812349999", [["user", "Button: Pahunch gaya", "2026-12-17T11:55:00Z"]]),
       chat("919812340012", [["user", "Button: Pahunch gaya", "2026-12-17T11:55:00Z"]]),
     ];
+    expect(await detectBuyerTaps(NOW, async () => chats)).toBe(0);
+    expect(await prisma.event.count({ where: { type: "buyer.tap" } })).toBe(0);
+  });
+
+  it("ignores a tap from before the lead was created (an old chat with the same number)", async () => {
+    await prisma.lead.create({ data: { phone: "+919812340013", createdAt: new Date("2026-12-17T11:58:00Z") } });
+    const chats = [chat("919812340013", [["user", "Button: Haan, call karo", "2026-12-17T11:55:00Z"]])];
     expect(await detectBuyerTaps(NOW, async () => chats)).toBe(0);
     expect(await prisma.event.count({ where: { type: "buyer.tap" } })).toBe(0);
   });
