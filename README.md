@@ -9,6 +9,10 @@
 | **Website** | https://chhaano-sigma.vercel.app |
 | **Dashboard** | https://chhaano-sigma.vercel.app/dashboard (login needed: it shows buyers' phone numbers) |
 | **API status** | https://chaano-ai.onrender.com/health |
+| **Demo video** | ADD-VIDEO-LINK-HERE (5 min walkthrough) |
+
+> [!IMPORTANT]
+> **Judges: the demo login for the dashboard is in our hackathon submission form.** It is kept out of this public repo because the dashboard shows buyers' phone numbers and can send WhatsApp messages.
 
 ## The problem
 
@@ -110,9 +114,9 @@ Kipps.AI is the conversation layer. Chhaano is the system of record around it.
 |---|---|---|
 | **Contacts API** | Every clean lead with consent becomes a contact with score, tier, budget, BHK, visit slot and reason as custom fields | [`kippsSync.ts`](apps/api/src/services/kippsSync.ts) |
 | **Contact tags** | `hot-lead`, `visit-booked`, `human-handoff` and `family-engaged`, set from the lead's real state | [`leadService.ts`](apps/api/src/services/leadService.ts) |
-| **WhatsApp agent** | Riya qualifies in Hinglish, and understands Hindi voice notes and images | Prompt in Kipps |
+| **WhatsApp agent** | Riya qualifies in Hinglish (Gemini 3.7 Flash) | Prompt in Kipps |
+| **Knowledge Base** | Price, carpet area, possession, RERA, parking, payment plan, brochure link. A question it doesn't cover is saved for the rep, and the chat goes on | Text in Kipps |
 | **API Functions** | `save_qualification` saves each answer. The reply tells Riya today's date, the next step, and the loan estimate, cost sheet or family link when needed | [`hooks.ts`](apps/api/src/routes/hooks.ts) |
-| **Knowledge Base** | Price, carpet area, possession, RERA. A question it doesn't cover is saved for the rep, and the chat goes on | Text in Kipps |
 | **Google Calendar** | Invite when the buyer gives an email | Kipps functions |
 | **Message templates** | 13 Meta-approved templates: opener, visit sequence, nurture, call offer, opt-in, rep cards | [`followUpService.ts`](apps/api/src/services/followUpService.ts) |
 | **Voice agent** | Hindi call that saves answers through the same scoring | [`kipps.ts`](apps/api/src/lib/kipps.ts) |
@@ -154,19 +158,23 @@ The weights are our proposal, not a trained model. A pilot would calibrate them 
 
 ## What works, and what doesn't yet
 
-**Tested on real phones, 15–20 December**
+**Tested on real phones, 15–22 December**
 - Form → opener → Hinglish chat → score → visit → confirmation and reminder
 - Rep card delivered, and "Call kar liya" closes it
 - Rep timeout, handoff to a person, STOP and START
 - Cost sheet, calendar invites, nurture and opt-in messages
 - AI voice call requested from the chat: connected in about 10 seconds and saved the answers
+- Riya sending the family link in a live chat; the family picked a slot and asked their own questions (22 Dec)
+- Saving a visit Riya confirmed but did not save (22 Dec)
+- Knowledge Base answers and a calendar invite by email, on Gemini 3.7 Flash (22 Dec)
 
 **Tested with a local database, not yet on a phone**
-- Saving a visit Riya confirmed but did not save, and a new rep card when a visit moves.
-- Riya sending the family link in a live chat. The page itself, its questions and its booking work.
+- If Kipps can't say whether the buyer replied, the "want a call?" offer is retried 3 times, 5 minutes apart, instead of dropped.
+- When Riya answers a buyer with Kipps' "technical error" line (a failing LLM key or quota), the Overview shows a red alert.
 
 **Known gaps**
 - The voice agent asks for BHK and budget again, even when the chat already has them.
+- On 22 Dec Kipps' built-in OpenAI key ran out of quota and Riya replied with an error for about 20 minutes. She now runs on Gemini 3.7 Flash with our own key.
 - One project only. Demo Heights, its brochure and its RERA number are samples.
 - The dashboard's funnel is **simulated**: 500 enquiries → 413 unique buyers → 13 HOT, scored with the same rules. Switch to "Real" for real leads only.
 
