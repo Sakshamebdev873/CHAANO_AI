@@ -14,6 +14,29 @@
 > [!IMPORTANT]
 > **Judges: the demo login for the dashboard is in our hackathon submission form.** It is kept out of this public repo because the dashboard shows buyers' phone numbers and can send WhatsApp messages.
 
+## See it working
+
+From the live run on 22 December: real WhatsApp, real Kipps agents. The buyer is a team member and Demo Heights is a sample project. Phone numbers and the family link are masked.
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="45%"><img src="docs/screenshots/1-chat-family-link.webp" alt="WhatsApp chat: Riya answers cost and loan questions, then sends a message for the buyer to forward to his wife"><br><b>1. "Final decision wife karegi"</b><br>Riya gives the cost sheet and a loan estimate, then a message to forward</td>
+    <td align="center" valign="top" width="26%"><img src="docs/screenshots/2-family-page.webp" alt="Family page: Sunday 11am visit picked, and a question about the pool, gym and maintenance answered"><br><b>2. The family decides</b><br>Picks a slot and asks questions. No app, no login</td>
+    <td align="center" valign="top" width="29%"><img src="docs/screenshots/3-rep-card.webp" alt="Rep's card page: hot buyer, 8 minutes left, the reason, and a Call kar liya button"><br><b>3. The rep is on the clock</b><br>Why the buyer is hot, and one tap to close it</td>
+  </tr>
+</table>
+
+**4. Every point has a reason.** Fixed rules score the lead, not the LLM.
+
+<img src="docs/screenshots/4-score.webp" alt="Lead page: score 75 out of 100, with the points and the buyer's answer for each of the ten signals">
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="52%"><img src="docs/screenshots/5-ai-call.webp" alt="Kipps call log: a Hindi call transcript with the save_qualification function call"><br><b>5. The AI call, in Hindi</b><br>Kipps call log from an earlier run that day: 2.48 s average latency, answers saved</td>
+    <td align="center" valign="top" width="48%"><img src="docs/screenshots/6-kipps-contacts.webp" alt="Kipps Contacts: the buyer tagged chhaano, family-engaged, hot-lead, human-handoff and visit-booked"><br><b>6. The same buyer in Kipps Contacts</b><br>Tags follow the lead's real state</td>
+  </tr>
+</table>
+
 ## The problem
 
 A broker gets hundreds of leads a month from portals, ads and Excel sheets. Most are duplicates, junk or "just looking". Reps dial them all, so the few real buyers wait, and another broker calls them first.
